@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cloudfoundry-community/vaultkv"
 	fmt "github.com/jhunt/go-ansi"
@@ -95,6 +96,9 @@ func (c *CLI) writeHelper(prompt bool, insecure bool, command string, args ...st
 				val, err := pr(ca.key, prompt, insecure)
 				if err != nil {
 					return nil, false, err
+				}
+				if !utf8.ValidString(val) {
+					return nil, false, notUTF8Error(ca.key, "the value entered")
 				}
 				ca.val, ca.missing = val, false
 			}
@@ -1186,6 +1190,69 @@ func v3ImportSecrets(data map[string]exportSecretV3) (map[string]importSecret, e
 	return out, nil
 }
 
+// checkImportUTF8 refuses an export file that is not valid UTF-8, naming the key
+// whose value is not. Decoding the file would replace each such byte, and the
+// changed value would be imported as if it were the one in the file. A
+// versioned file is one in the v2 or v3 format.
+func checkImportUTF8(b []byte, versioned bool) error {
+	if utf8.Valid(b) {
+		return nil
+	}
+
+	//A json.RawMessage holds the bytes as they are in the file.
+	var secrets map[string]json.RawMessage
+	if versioned {
+		var files []struct {
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(b, &files); err != nil {
+			return fmt.Errorf("Could not interpret export file: %w", err)
+		}
+		for _, file := range files {
+			secrets = file.Data
+		}
+	} else if err := json.Unmarshal(b, &secrets); err != nil {
+		return fmt.Errorf("Could not interpret export file: %w", err)
+	}
+
+	for _, secret := range importPairs(secrets) {
+		if utf8.Valid(secret.secret) {
+			continue
+		}
+		values := []json.RawMessage{secret.secret}
+		if versioned {
+			var entry struct {
+				Versions []struct {
+					Value json.RawMessage `json:"value"`
+				} `json:"versions"`
+			}
+			if err := json.Unmarshal(secret.secret, &entry); err != nil {
+				return fmt.Errorf("Could not interpret export file: %s: %w", secret.path, err)
+			}
+			values = values[:0]
+			for _, version := range entry.Versions {
+				values = append(values, version.Value)
+			}
+		}
+		for _, value := range values {
+			if utf8.Valid(value) {
+				continue
+			}
+			var keys map[string]json.RawMessage
+			if err := json.Unmarshal(value, &keys); err != nil {
+				return fmt.Errorf("Could not interpret export file: %s: %w", secret.path, err)
+			}
+			for _, key := range importPairs(keys) {
+				if !utf8.Valid(key.secret) {
+					return notUTF8Error(vault.EncodePath(secret.path, key.path, 0), "its value in the export file")
+				}
+			}
+		}
+		return fmt.Errorf("cannot import %s: the name of one of its keys is not valid UTF-8 text", secret.path)
+	}
+	return errors.New("cannot import this export file: a path in it is not valid UTF-8 text")
+}
+
 // hasNoHistory reports whether the literal path is one where a version can be
 // given the number it had: on a KV v2 mount, with no version there yet. A token
 // refused the metadata cannot tell, and the answer is then no.
@@ -1456,6 +1523,10 @@ func (c *CLI) cmdImport(command string, args ...string) error {
 		return fmt.Errorf("Unknown export file format - aborting")
 	}
 
+	_, versioned := typeTest.([]any)
+	if err := checkImportUTF8(b, versioned); err != nil {
+		return err
+	}
 	return fn(b)
 }
 

@@ -834,8 +834,10 @@ the '@' notation:
     safe set secret/path key@path/to/file
 
 This causes safe to read the file 'path/to/file', relative to the current
-working directory, and insert the contents into the Vault.  The contents have to
-be UTF-8 text.  Encode anything else first, for example with base64.
+working directory, and insert the contents into the Vault.
+
+A value has to be UTF-8 text, however it is given.  Encode anything else first,
+for example with base64.
 `,
 	}, c.cmdSet)
 

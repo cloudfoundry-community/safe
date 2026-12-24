@@ -425,8 +425,8 @@ Example:
 safe set secret/root ssl_key@/path/to/ssl_key_file
 ```
 
-The contents have to be UTF-8 text.  Encode anything else first, for
-example with `base64`.
+A value has to be UTF-8 text, however it is given.  Encode anything
+else first, for example with `base64`.
 
 ### get path \[path ...\]
 

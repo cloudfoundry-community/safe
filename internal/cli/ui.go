@@ -46,6 +46,9 @@ func parseKeyVal(key string, quiet bool) (string, string, bool, error) {
 		if l[1] == "" {
 			return l[0], "", false, nil
 		}
+		if !utf8.ValidString(l[1]) {
+			return l[0], "", true, notUTF8Error(l[0], "the value given")
+		}
 		if !quiet {
 			_, _ = ansi.Fprintf(os.Stderr, "%s: @G{%s}\n", l[0], l[1])
 		}

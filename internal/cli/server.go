@@ -792,20 +792,8 @@ func (c *CLI) cmdInit(command string, args ...string) error {
 		return err
 	}
 
-	if token == "" {
-		return fmt.Errorf("initialization error: token was nil")
-	}
-
-	/* auth with the new root token, transparently */
-	//The token belongs to the Vault that was just initialized, which -T may
-	// have named rather than the current target.
-	target := cfg.Current
-	if opt.UseTarget != "" {
-		target = opt.UseTarget
-	}
-	_ = os.Setenv("VAULT_TOKEN", token)
-	v = connect(true)
-
+	// Vault gives these out once, and the steps below can end the process:
+	// connect does when it fails. So they are shown before anything else.
 	/* be nice to the machines and machine-like intelligences */
 	if opt.Init.JSON {
 		out := struct {
@@ -855,6 +843,20 @@ func (c *CLI) cmdInit(command string, args ...string) error {
 
 		_, _ = fmt.Printf("\n")
 	}
+
+	if token == "" {
+		return fmt.Errorf("initialization error: token was nil")
+	}
+
+	/* auth with the new root token, transparently */
+	//The token belongs to the Vault that was just initialized, which -T may
+	// have named rather than the current target.
+	target := cfg.Current
+	if opt.UseTarget != "" {
+		target = opt.UseTarget
+	}
+	_ = os.Setenv("VAULT_TOKEN", token)
+	v = connect(true)
 
 	// Persisting the token is best-effort from here on: Vault has already
 	// handed out the unseal keys and root token above, exactly once, and a

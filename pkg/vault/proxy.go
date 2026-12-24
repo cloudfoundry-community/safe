@@ -305,7 +305,8 @@ func dialSSH(addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
 // longer needed to release the bound port and goroutine.
 func StartSOCKS5Server(dialFn func(string, string) (net.Conn, error)) (addr string, closer func() error, err error) {
 	socks5Server, err := socks5.New(&socks5.Config{
-		Dial: noopDialContext(dialFn),
+		Dial:     dialNamedFirst(dialFn),
+		Resolver: farSideResolver{},
 		//The library logs to standard output when it is given nowhere else,
 		// in among whatever a script is reading from safe.
 		Logger: log.New(os.Stderr, "", log.LstdFlags),
@@ -598,13 +599,44 @@ func appendKnownHost(f *os.File, hostname string, key ssh.PublicKey) error {
 	return nil
 }
 
-// noopDialContext adapts the ssh.Client.Dial signature (no context) to the
-// context-aware DialContext signature required by the SOCKS5 server. The
-// context is intentionally dropped because ssh.Client.Dial does not accept
-// one; cancellation and deadline enforcement rely on the lower-level TCP
-// timeout configured in the ssh.ClientConfig (30 s) and the SSH transport.
-func noopDialContext(base func(string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
+// farSideResolver leaves every name as it is, which has the SOCKS5 server pass
+// it to the dial function. The library's own resolver looks names up on this
+// machine, and refuses the connection when that fails.
+type farSideResolver struct{}
+
+func (farSideResolver) Resolve(ctx context.Context, _ string) (context.Context, net.IP, error) {
+	return ctx, nil, nil
+}
+
+// dialNamedFirst has the far side of the tunnel resolve the name it is asked
+// to connect to, since that is the side the name was given for. When that
+// comes to nothing, a name that only means something here, such as one in
+// /etc/hosts, is looked up here and dialed by address.
+//
+// It also adapts ssh.Client.Dial, which takes no context, to what the SOCKS5
+// server calls. The context is dropped: nothing here can cancel a dial that
+// the far side has been asked for, and the limit on it is the HTTP client's.
+func dialNamedFirst(base func(string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
 	return func(_ context.Context, network, addr string) (net.Conn, error) {
-		return base(network, addr)
+		conn, err := base(network, addr)
+		if err == nil {
+			return conn, nil
+		}
+
+		host, port, serr := net.SplitHostPort(addr)
+		if serr != nil || net.ParseIP(host) != nil {
+			return nil, err
+		}
+		ip, rerr := net.ResolveIPAddr("ip", host)
+		if rerr != nil {
+			//The name means nothing here either, so why the far side could not
+			// reach it is still the answer.
+			return nil, err
+		}
+		conn, ierr := base(network, net.JoinHostPort(ip.IP.String(), port))
+		if ierr != nil {
+			return nil, fmt.Errorf("%w; it resolves to %s here, which failed too: %w", err, ip.IP, ierr)
+		}
+		return conn, nil
 	}
 }

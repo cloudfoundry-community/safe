@@ -70,6 +70,11 @@ type fakeVault struct {
 	// its values. See forbidData.
 	forbiddenData map[string]bool
 
+	// forbiddenMetadata marks v2 secret paths whose metadata read returns 403
+	// while the folder of the same name can still be listed. See
+	// forbidMetadata.
+	forbiddenMetadata map[string]bool
+
 	// capabilities answers sys/capabilities-self, keyed by the path asked
 	// about. While it is nil the endpoint answers 404. See setCapabilities.
 	capabilities map[string][]string

@@ -1608,15 +1608,34 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 
 	if opts.SkipIfExists {
 		//Writing one secret over a deleted secret isn't clobbering. Completely overwriting a set of deleted secrets would be
-		newTree, err := v.ConstructSecrets(rawNewRoot, TreeOpts{FetchKeys: false, AllowDeletedSecrets: !opts.Deep, SkipVersionInfo: true})
+		var uninspected atomic.Uint64
+		newTree, err := v.ConstructSecrets(rawNewRoot, TreeOpts{
+			FetchKeys:           false,
+			AllowDeletedSecrets: !opts.Deep,
+			SkipVersionInfo:     true,
+			SkippedForbidden:    &uninspected,
+		})
 		if err != nil && !IsNotFound(err) {
 			return err
+		}
+		//What the walk was not allowed to see looks the same as what is not
+		// there, and the promise is not to overwrite anything.
+		if n := uninspected.Load(); n > 0 {
+			return fmt.Errorf("cannot %s without clobbering: %d path(s) under `%s' could not be inspected (permission denied)", verb, n, newRoot)
 		}
 		// The keyed source walk's Paths() emits path:key entries per key, so
 		// the clobber comparison is built from entry paths on BOTH sides.
 		existing := map[string]bool{}
 		for _, entry := range newTree {
 			existing[EncodePath(entry.Path, "", 0)] = true
+		}
+		//The walk takes a root it can list but not look up for a plain folder,
+		// without counting it as skipped. That matters only when a secret is
+		// about to be written to the root itself.
+		if !existing[newRoot] && slices.ContainsFunc(tree, func(e SecretEntry) bool { return e.Path == rawOldRoot }) {
+			if _, err := v.Versions(rawNewRoot); err != nil && !IsNotFound(err) {
+				return fmt.Errorf("cannot %s without clobbering: `%s' could not be inspected: %w", verb, newRoot, err)
+			}
 		}
 		existingPaths := []string{}
 		for _, entry := range tree {

@@ -379,6 +379,11 @@ func (f *fakeVault) serveV2Metadata(w http.ResponseWriter, r *http.Request, path
 		return
 	}
 
+	if f.forbiddenMetadata[path] {
+		jsonErr(w, http.StatusForbidden, "permission denied")
+		return
+	}
+
 	h := f.v2data[path]
 	if h == nil || len(h.versions) == 0 {
 		jsonErr(w, http.StatusNotFound, "")

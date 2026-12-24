@@ -42,6 +42,17 @@ func (f *fakeVault) refuseVersionDeletes(path string) {
 	f.refusedDeletes[path] = true
 }
 
+// forbidMetadata makes reading a v2 secret's metadata return 403, while listing
+// the folder of the same name still works.
+func (f *fakeVault) forbidMetadata(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.forbiddenMetadata == nil {
+		f.forbiddenMetadata = map[string]bool{}
+	}
+	f.forbiddenMetadata[path] = true
+}
+
 // handleCapabilitiesSelf answers POST /v1/sys/capabilities-self.
 func (f *fakeVault) handleCapabilitiesSelf(w http.ResponseWriter, r *http.Request) {
 	f.mu.RLock()

@@ -206,6 +206,20 @@ func pathBasename(arg string) string {
 	return p
 }
 
+// checkAuthority refuses a certificate that cannot act as the authority at
+// path: one that is not a CA, and one whose key usages keep it from signing
+// the revocation list that is written along with every change to a CA.
+func checkAuthority(ca *vault.X509, path string) error {
+	if !ca.IsCA() {
+		return fmt.Errorf("%s is not a certificate authority", path)
+	}
+	if !ca.CanSignCRL() {
+		return fmt.Errorf("the key usages of %s do not include crl_sign, which a certificate authority needs to sign its revocation list; add it with `safe x509 renew -u key_cert_sign -u crl_sign %s`",
+			path, path)
+	}
+	return nil
+}
+
 // signCertsUnderCA reserves one serial per certificate from the CA's
 // counter, signs each certificate, and produces the CA's replacement
 // secret — the counter advanced past the whole batch, the revocation list
@@ -368,6 +382,16 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 		}
 	}
 
+	if opt.X509.Issue.CA {
+		usage, _, err := vault.HandleJointKeyUsages(opt.X509.Issue.KeyUsage)
+		if err != nil {
+			return err
+		}
+		if usage != 0 && usage&x509.KeyUsageCRLSign == 0 {
+			return fmt.Errorf("a certificate authority needs the crl_sign key usage to sign its revocation list; add --key-usage crl_sign")
+		}
+	}
+
 	if opt.X509.Issue.TTL == "" {
 		opt.X509.Issue.TTL = "2y"
 		if opt.X509.Issue.CA {
@@ -462,8 +486,8 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 			// says so: the certificate is written, looks ordinary, and
 			// fails at the far end. Re-checked per attempt -- the path's
 			// content may have changed under a conflict.
-			if !ca.IsCA() {
-				return nil, false, fmt.Errorf("%s is not a certificate authority", opt.X509.Issue.SignedBy)
+			if err := checkAuthority(ca, opt.X509.Issue.SignedBy); err != nil {
+				return nil, false, err
 			}
 			if !joined {
 				drawn := <-keysCh
@@ -560,7 +584,7 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 	//Flag problems are knowable from the certificate just read and the
 	// flags alone, so the spec and every override are validated here,
 	// before the authority is found and before any key generation is paid
-	// for. The overrides are applied further down, after the fetch joins.
+	// for. Most overrides are applied further down, after the fetch joins.
 	// With no overriding flags the spec preserves the existing
 	// certificate's key type and parameters; --type/--bits/--curve
 	// override it.
@@ -573,8 +597,17 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 			return err
 		}
 	}
+	//The key usages have no part in finding the authority, so they are
+	// applied at once: a CA they leave unable to act as one is refused
+	// before it gets a new key.
 	if len(opt.X509.Reissue.KeyUsage) > 0 {
-		if _, _, err := vault.HandleJointKeyUsages(opt.X509.Reissue.KeyUsage); err != nil {
+		cert.Certificate.KeyUsage, cert.Certificate.ExtKeyUsage, err = vault.HandleJointKeyUsages(opt.X509.Reissue.KeyUsage)
+		if err != nil {
+			return err
+		}
+	}
+	if cert.IsCA() {
+		if err := checkAuthority(cert, args[0]); err != nil {
 			return err
 		}
 	}
@@ -635,16 +668,6 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 		}
 	}
 
-	if len(opt.X509.Reissue.KeyUsage) > 0 {
-		keyUsage, extKeyUsage, err := vault.HandleJointKeyUsages(opt.X509.Reissue.KeyUsage)
-		if err != nil {
-			return err
-		}
-
-		cert.Certificate.KeyUsage = keyUsage
-		cert.Certificate.ExtKeyUsage = extKeyUsage
-	}
-
 	if opt.X509.Reissue.SigAlgorithm != "" {
 		sigAlgo, err := vault.TranslateSignatureAlgorithm(opt.X509.Reissue.SigAlgorithm)
 		if err != nil {
@@ -693,8 +716,8 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 			if err != nil {
 				return nil, false, err
 			}
-			if !fresh.IsCA() {
-				return nil, false, fmt.Errorf("%s is not a certificate authority", caPath)
+			if err := checkAuthority(fresh, caPath); err != nil {
+				return nil, false, err
 			}
 			//Sign fills an unset algorithm from the key of the CA it is
 			// handed; reset per attempt so a retry re-derives from the
@@ -797,6 +820,13 @@ func (c *CLI) cmdX509Renew(command string, args ...string) error {
 		cert.Certificate.KeyUsage = keyUsage
 		cert.Certificate.ExtKeyUsage = extKeyUsage
 	}
+	//A CA that cannot be saved is refused before the authority above it
+	// spends a serial number on it.
+	if cert.IsCA() {
+		if err := checkAuthority(cert, args[0]); err != nil {
+			return err
+		}
+	}
 
 	if opt.X509.Renew.SigAlgorithm != "" {
 		sigAlgo, err := vault.TranslateSignatureAlgorithm(opt.X509.Renew.SigAlgorithm)
@@ -855,8 +885,8 @@ func (c *CLI) cmdX509Renew(command string, args ...string) error {
 			if err != nil {
 				return nil, false, err
 			}
-			if !fresh.IsCA() {
-				return nil, false, fmt.Errorf("%s is not a certificate authority", caPath)
+			if err := checkAuthority(fresh, caPath); err != nil {
+				return nil, false, err
 			}
 			//Sign fills an unset algorithm from the key of the CA it is
 			// handed; reset per attempt so a retry re-derives from the
@@ -959,8 +989,8 @@ func (c *CLI) cmdX509Revoke(command string, args ...string) error {
 		}
 		//Revocation is recorded on the CA's revocation list, and only a
 		// certificate authority carries one.
-		if !ca.IsCA() {
-			return nil, false, fmt.Errorf("%s is not a certificate authority", opt.X509.Revoke.SignedBy)
+		if err := checkAuthority(ca, opt.X509.Revoke.SignedBy); err != nil {
+			return nil, false, err
 		}
 
 		if cert == nil {
@@ -1348,8 +1378,8 @@ func (c *CLI) cmdX509Crl(command string, args ...string) error {
 			return nil, false, err
 		}
 
-		if !ca.IsCA() {
-			return nil, false, fmt.Errorf("%s is not a certificate authority", args[0])
+		if err := checkAuthority(ca, args[0]); err != nil {
+			return nil, false, err
 		}
 
 		/* simply re-saving the CA X509 object regens the CRL */

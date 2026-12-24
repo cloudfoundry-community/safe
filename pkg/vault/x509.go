@@ -881,6 +881,14 @@ func (x X509) IsCA() bool {
 	return x.Certificate.IsCA && x.Certificate.BasicConstraintsValid
 }
 
+// CanSignCRL reports whether x's key usages let it sign a revocation list. A
+// certificate that states none at all is not restricted (RFC 5280, section
+// 4.2.1.3).
+func (x X509) CanSignCRL() bool {
+	usage := x.Certificate.KeyUsage
+	return usage == 0 || usage&x509.KeyUsageCRLSign != 0
+}
+
 func (x X509) Expired() bool {
 	now := time.Now()
 	return now.After(x.Certificate.NotAfter) || now.Before(x.Certificate.NotBefore)
@@ -1046,7 +1054,15 @@ func (x X509) Secret(skipIfExists bool) (*Secret, error) {
 			ThisUpdate:                now,
 			NextUpdate:                now.Add(10 * 365 * 24 * time.Hour),
 		}
-		b, err := x509.CreateRevocationList(rand.Reader, template, x.Certificate, x.PrivateKey)
+		if !x.CanSignCRL() {
+			return s, fmt.Errorf("a certificate authority needs the crl_sign key usage to sign its revocation list")
+		}
+		//Go asks to see the usage even on a certificate that is allowed
+		// everything because it states nothing, so it is shown a copy that
+		// has it. The certificate being saved stays as it is.
+		issuer := *x.Certificate
+		issuer.KeyUsage |= x509.KeyUsageCRLSign
+		b, err := x509.CreateRevocationList(rand.Reader, template, &issuer, x.PrivateKey)
 		if err != nil {
 			return s, err
 		}

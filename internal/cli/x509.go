@@ -230,9 +230,9 @@ func checkAuthority(ca *vault.X509, path string) error {
 // ran and stay outside it, so re-running against a freshly re-read CA
 // re-signs the same keys with freshly drawn serials.
 func signCertsUnderCA(ca *vault.X509, certs []*vault.X509, ttl time.Duration, skipIfExists bool) (*vault.Secret, error) {
-	//An authority that keeps no counter hands out random serials, exactly
+	//An authority that has no counter yet hands out random serials, exactly
 	// as Sign does for it; the nil entries below ask SignWithSerial for
-	// that draw.
+	// that draw. Producing its secret starts a counter for the next batch.
 	serials := make([]*big.Int, len(certs))
 	if ca.Serial != nil {
 		serials = ca.ReserveSerials(len(certs))

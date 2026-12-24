@@ -1011,8 +1011,17 @@ func (x X509) Secret(skipIfExists bool) (*Secret, error) {
 	}
 
 	if x.IsCA() {
+		//A CA with no counter was made somewhere else, and what it has
+		// numbered so far is not known. Counting on from a random number
+		// keeps clear of that; counting from one would give two of its
+		// certificates the same serial, and revoking either would revoke
+		// both.
 		if x.Serial == nil {
-			x.Serial = big.NewInt(1)
+			start, err := rand.Int(rand.Reader, maxFirstSerial)
+			if err != nil {
+				return s, err
+			}
+			x.Serial = start.Add(start, big.NewInt(1))
 		}
 
 		err = s.Set("serial", x.Serial.Text(16), skipIfExists)
@@ -1088,6 +1097,10 @@ func (ca *X509) SaveTo(v *Vault, path string, skipIfExists bool) error {
 
 var maxSerial = big.NewInt(0).Exp(big.NewInt(2), big.NewInt(159), nil)
 
+// maxFirstSerial bounds where the counter of a CA that arrived without one
+// starts, well short of maxSerial so that it does not wrap.
+var maxFirstSerial = big.NewInt(0).Exp(big.NewInt(2), big.NewInt(128), nil)
+
 // nextSerial advances the CA's issuance counter one serial, wrapping at
 // maxSerial. A wrap that lands on zero advances once more: RFC 5280 does
 // not allow a zero serial, and a revocation entry could never name a
@@ -1123,8 +1136,9 @@ func (ca *X509) ReserveSerials(n int) []*big.Int {
 }
 
 func (ca *X509) Sign(x *X509, ttl time.Duration) error {
-	//A certificate signing itself, and an authority that keeps no counter,
-	// take a random serial rather than a counted one.
+	//A certificate signing itself, and an authority that has no counter yet,
+	// take a random serial rather than a counted one. Saving the authority
+	// gives it a counter.
 	var serial *big.Int
 	if ca.Serial != nil && ca != x {
 		serial = ca.nextSerial()

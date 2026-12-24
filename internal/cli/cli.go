@@ -1789,6 +1789,7 @@ func Main(version, buildTime, gitCommit string) {
 		return
 	}
 
+	restoreTargetEnv := envRestorer("VAULT_CACERT", "VAULT_NAMESPACE")
 	for p.Next() {
 		opt.SkipIfExists = !opt.Clobber
 
@@ -1818,6 +1819,7 @@ func Main(version, buildTime, gitCommit string) {
 			continue
 		}
 
+		restoreTargetEnv()
 		_ = os.Unsetenv("VAULT_SKIP_VERIFY")
 		_ = os.Unsetenv("SAFE_SKIP_VERIFY")
 		if opt.Insecure {
@@ -1852,6 +1854,29 @@ func Main(version, buildTime, gitCommit string) {
 	// doesn't execute at all, so we catch it here.
 	if p.Command == "" {
 		_ = r.Execute("help")
+	}
+}
+
+// envRestorer records the named environment variables and returns a function
+// that puts them back. Applying a target sets the CA certificate and the
+// namespace only when the target has them, so without this a chained command
+// for another target would go out with those of the one before it. The token is
+// not among them, because a command may leave a new one for the next to use.
+func envRestorer(names ...string) func() {
+	values := make(map[string]string, len(names))
+	for _, name := range names {
+		if value, set := os.LookupEnv(name); set {
+			values[name] = value
+		}
+	}
+	return func() {
+		for _, name := range names {
+			if value, set := values[name]; set {
+				_ = os.Setenv(name, value)
+				continue
+			}
+			_ = os.Unsetenv(name)
+		}
 	}
 }
 

@@ -290,7 +290,8 @@ func writeTempCACerts(certs []string) (string, error) {
 // address and the token are set unconditionally: the rest are set when the
 // target carries them and left alone when it does not, so that the standard
 // Vault variables a caller exported still hold for a target that says nothing
-// about them.
+// about them. VAULT_SKIP_VERIFY is the exception: the command line clears it
+// before every command, so only -k or the target itself can turn it on.
 var applied = []string{
 	"VAULT_ADDR",
 	"VAULT_TOKEN",

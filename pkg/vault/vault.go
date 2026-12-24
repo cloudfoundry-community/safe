@@ -1418,7 +1418,19 @@ func (v *Vault) copySecret(oldpath, newpath string, opts MoveCopyOpts) (copied b
 	}
 
 	if opts.SkipIfExists {
-		if _, err := v.Read(newpath); err == nil {
+		_, err := v.Read(newpath)
+		if IsNotFound(err) && opts.Deep {
+			//Writing over a deleted secret isn't clobbering, since it can still
+			// be undeleted afterward. A deep copy wipes every version first.
+			if dst, key, version := ParsePath(newpath); key == "" && version == 0 {
+				var versions []vaultkv.KVVersion
+				versions, err = v.Versions(dst)
+				if err == nil && len(versions) == 0 {
+					err = NewSecretNotFoundError(dst)
+				}
+			}
+		}
+		if err == nil {
 			if !opts.Quiet {
 				_, _ = ansi.Fprintf(os.Stderr, "@R{Cowardly refusing to copy/move data into} @C{%s}@R{, as that would clobber existing data}\n", newpath)
 			}
@@ -1611,7 +1623,7 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 		var uninspected atomic.Uint64
 		newTree, err := v.ConstructSecrets(rawNewRoot, TreeOpts{
 			FetchKeys:           false,
-			AllowDeletedSecrets: !opts.Deep,
+			AllowDeletedSecrets: opts.Deep,
 			SkipVersionInfo:     true,
 			SkippedForbidden:    &uninspected,
 		})

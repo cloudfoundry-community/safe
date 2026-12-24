@@ -941,7 +941,9 @@ func (c *CLI) cmdExport(command string, args ...string) error {
 	})
 
 	//Write the oldest format that can hold what is being exported: v1 when
-	// every secret has one version, and v2 when some secret has a history.
+	// every secret has one version and it is alive, and v2 when some secret
+	// has a history or a version that is deleted or destroyed, a state v1
+	// has no way to record.
 	// Both carry every value as a string, with a typed value flattened to
 	// the JSON text safe get shows, which is what Genesis and other
 	// consumers of the v1 file parse. v3 is written only on --typed, and
@@ -949,7 +951,7 @@ func (c *CLI) cmdExport(command string, args ...string) error {
 	// only a safe that knows v3 can import it.
 	var mustV2Export bool
 	for _, s := range secrets {
-		if len(s.Versions) > 1 {
+		if len(s.Versions) > 1 || s.Versions[0].State != vault.SecretStateAlive {
 			mustV2Export = true
 		}
 	}

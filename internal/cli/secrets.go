@@ -154,6 +154,21 @@ func (c *CLI) cmdExists(command string, args ...string) error {
 	return nil
 }
 
+// assertOneVersionPerPath refuses a list of paths naming one secret at two
+// versions. The output of get is keyed by path, so there is one place for both
+// of them to go, and it would come out as a mix of the two.
+func assertOneVersionPerPath(paths []string) error {
+	versions := make(map[string]uint64, len(paths))
+	for _, path := range paths {
+		secret, _, version := vault.ParsePath(path)
+		if seen, ok := versions[secret]; ok && seen != version {
+			return fmt.Errorf("cannot get more than one version of %s at a time", secret)
+		}
+		versions[secret] = version
+	}
+	return nil
+}
+
 func (c *CLI) cmdGet(command string, args ...string) error {
 	opt := c.opt
 	r := c.r
@@ -163,6 +178,9 @@ func (c *CLI) cmdGet(command string, args ...string) error {
 	}
 	if len(args) < 1 {
 		return r.Usage("get")
+	}
+	if err := assertOneVersionPerPath(args); err != nil {
+		return err
 	}
 
 	v := connect(true)

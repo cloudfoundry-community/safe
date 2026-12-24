@@ -63,8 +63,13 @@ func warnIfReparenting(cert, ca *vault.X509, caPath string) {
 func (c *CLI) cmdX509(command string, args ...string) error {
 	r := c.r
 
-	_ = r.Help(os.Stdout, "x509")
-	return nil
+	//A subcommand that safe has is dispatched to its own handler, so whatever
+	// arrives here is a word it has no subcommand for.
+	if len(args) > 0 {
+		return fmt.Errorf("unrecognized x509 command '%s'; 'safe x509' lists the ones there are", args[0])
+	}
+
+	return r.Help(os.Stdout, "x509")
 }
 
 func (c *CLI) cmdX509Validate(command string, args ...string) error {

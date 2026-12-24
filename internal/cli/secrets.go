@@ -893,9 +893,14 @@ func (c *CLI) cmdRevert(command string, args ...string) (err error) {
 		return err
 	}
 
-	//Write parses its argument as path:key syntax, so the literal path goes
-	// back to the escaped form before the revert is written.
-	return v.Write(vault.EncodePath(secret, "", 0), toWrite)
+	//Update parses its argument as path:key syntax, so the literal path goes
+	// back to the escaped form before the revert is written. It checks that the
+	// version being replaced is still the latest, and tries again when another
+	// writer got there first.
+	_, err = v.Update(vault.EncodePath(secret, "", 0), func(*vault.Secret, bool) (*vault.Secret, bool, error) {
+		return toWrite, true, nil
+	})
+	return err
 }
 
 func (c *CLI) cmdExport(command string, args ...string) error {

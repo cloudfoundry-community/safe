@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"runtime"
 	"strconv"
@@ -86,6 +87,23 @@ func readGenTargets(args []string) ([]genTarget, error) {
 	return targets, nil
 }
 
+// leadingSize reads the size that gen, ssh, rsa, and dhparam accept ahead of
+// their paths. ok is false when arg is not a number at all, which leaves it
+// to be read as a path. A number too large to be a size is refused: read as a
+// path, it would write a secret under that name, and write something of the
+// default size over every path after it.
+func leadingSize(arg string) (size int, ok bool, err error) {
+	u, err := strconv.ParseUint(arg, 10, 16)
+	switch {
+	case err == nil:
+		return int(u), true, nil
+	case errors.Is(err, strconv.ErrRange):
+		return 0, false, fmt.Errorf("%s is not a usable size; the largest is %d", arg, math.MaxUint16)
+	default:
+		return 0, false, nil
+	}
+}
+
 func (c *CLI) cmdGen(command string, args ...string) error {
 	opt := c.opt
 	r := c.r
@@ -102,9 +120,15 @@ func (c *CLI) cmdGen(command string, args ...string) error {
 
 	if opt.Gen.Length != 0 {
 		length = opt.Gen.Length
-	} else if u, err := strconv.ParseUint(args[0], 10, 16); err == nil {
-		length = int(u)
-		args = args[1:]
+	} else {
+		u, ok, err := leadingSize(args[0])
+		if err != nil {
+			return err
+		}
+		if ok {
+			length = u
+			args = args[1:]
+		}
 	}
 
 	targets, err := readGenTargets(args)
@@ -256,8 +280,12 @@ func (c *CLI) cmdSsh(command string, args ...string) error {
 	}
 	bits := 2048
 	if len(args) > 0 {
-		if u, err := strconv.ParseUint(args[0], 10, 16); err == nil {
-			bits = int(u)
+		u, ok, err := leadingSize(args[0])
+		if err != nil {
+			return err
+		}
+		if ok {
+			bits = u
 			args = args[1:]
 		}
 	}
@@ -331,8 +359,12 @@ func (c *CLI) cmdRsa(command string, args ...string) error {
 	}
 	bits := 2048
 	if len(args) > 0 {
-		if u, err := strconv.ParseUint(args[0], 10, 16); err == nil {
-			bits = int(u)
+		u, ok, err := leadingSize(args[0])
+		if err != nil {
+			return err
+		}
+		if ok {
+			bits = u
 			args = args[1:]
 		}
 	}
@@ -400,8 +432,12 @@ func (c *CLI) cmdDhparam(command string, args ...string) error {
 	bits := 2048
 
 	if len(args) > 0 {
-		if u, err := strconv.ParseUint(args[0], 10, 16); err == nil {
-			bits = int(u)
+		u, ok, err := leadingSize(args[0])
+		if err != nil {
+			return err
+		}
+		if ok {
+			bits = u
 			args = args[1:]
 		}
 	}

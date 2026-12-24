@@ -101,7 +101,10 @@ func NewProxyRouter() (*ProxyRouter, error) {
 func openSOCKS5Helper(toOpen, knownHostsFile string, skipHostKeyValidation bool) (string, error) {
 	u, err := url.Parse(toOpen)
 	if err != nil {
-		return "", fmt.Errorf("could not parse proxy URL (%s): %w", toOpen, err)
+		//Neither the URL nor the parser's own words are repeated here. The
+		// parser quotes the part it could not read, and a URL is often
+		// unreadable because of the password somebody put in it.
+		return "", fmt.Errorf("could not parse proxy URL: it must look like ssh+socks5://user@host:port/path/to/private-key, with any special characters percent-encoded")
 	}
 
 	if u.User == nil {

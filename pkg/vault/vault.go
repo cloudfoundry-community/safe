@@ -1511,6 +1511,13 @@ func sameSecretOrKey(src, dst string) bool {
 	return srcPath == dstPath && srcKey == dstKey
 }
 
+// rerootedPath returns where a recursive move or copy from oldRoot to newRoot
+// puts the secret at the literal path entryPath. The roots and the result are
+// in the escaped syntax.
+func rerootedPath(entryPath, oldRoot, newRoot string) string {
+	return strings.Replace(EncodePath(entryPath, "", 0), oldRoot, newRoot, 1)
+}
+
 // MoveCopyTree will recursively copy all nodes from the root to the new location.
 // This function will get confused about 'secret:key' syntax, so don't let those
 // get routed here - they don't make sense for a recursion anyway.
@@ -1579,7 +1586,7 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 		}
 		existingPaths := []string{}
 		for _, entry := range tree {
-			newPath := strings.Replace(EncodePath(entry.Path, "", 0), oldRoot, newRoot, 1)
+			newPath := rerootedPath(entry.Path, oldRoot, newRoot)
 			if existing[newPath] {
 				existingPaths = append(existingPaths, newPath)
 			}
@@ -1595,11 +1602,25 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 		}
 	}
 
+	//The entries below run in parallel and in no particular order, so a
+	// secret written where another entry has its source would be overwriting
+	// data that entry still has to delete, and then be deleted by it.
+	sources := make(map[string]bool, len(tree))
+	for _, entry := range tree {
+		sources[entry.Path] = true
+	}
+	for _, entry := range tree {
+		dst, _, _ := ParsePath(rerootedPath(entry.Path, oldRoot, newRoot))
+		if sources[dst] {
+			return fmt.Errorf("cannot recursively %s `%s' to `%s': `%s' would be written to `%s', which is itself one of the secrets to %s",
+				verb, oldRoot, newRoot, EncodePath(entry.Path, "", 0), EncodePath(dst, "", 0), verb)
+		}
+	}
+
 	// As in DeleteTree, the context bounds dispatch only: entry.Copy and
 	// the source deletes are contextless vaultkv requests.
 	err = parallel.EachLimit(context.Background(), tree, parallel.IOLimit(), func(_ context.Context, _ int, entry SecretEntry) error {
-		newPath := strings.Replace(EncodePath(entry.Path, "", 0), oldRoot, newRoot, 1)
-		rawNewPath, _, _ := ParsePath(newPath)
+		rawNewPath, _, _ := ParsePath(rerootedPath(entry.Path, oldRoot, newRoot))
 		if err := entry.Copy(v, rawNewPath, TreeCopyOpts{Clear: opts.Deep, Pad: opts.Deep}); err != nil {
 			return err
 		}

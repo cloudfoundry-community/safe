@@ -8,9 +8,11 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cloudfoundry-community/vaultkv"
@@ -914,12 +916,16 @@ func (c *CLI) cmdExport(command string, args ...string) error {
 	args = dedupeExportPaths(args)
 
 	secrets := vault.Secrets{}
+	//The walk steps over what the token may not read. It counts them here, so
+	// that an export with holes in it is not mistaken for a whole one.
+	var unreadable atomic.Uint64
 	for _, path := range args {
 		theseSecrets, err := v.ConstructSecrets(path, vault.TreeOpts{
 			FetchKeys:           true,
 			FetchAllVersions:    opt.Export.All,
 			GetDeletedVersions:  opt.Export.Deleted,
 			AllowDeletedSecrets: opt.Export.Deleted,
+			SkippedForbidden:    &unreadable,
 		})
 		if err != nil {
 			return err
@@ -927,6 +933,12 @@ func (c *CLI) cmdExport(command string, args ...string) error {
 
 		secrets = secrets.Merge(theseSecrets)
 	}
+
+	//A secret whose metadata could not be read has no versions, and nothing
+	// about it can be written to any of the formats. It is counted above.
+	secrets = slices.DeleteFunc(secrets, func(s vault.SecretEntry) bool {
+		return len(s.Versions) == 0
+	})
 
 	//Write the oldest format that can hold what is being exported: v1 when
 	// every secret has one version, and v2 when some secret has a history.
@@ -1060,6 +1072,10 @@ func (c *CLI) cmdExport(command string, args ...string) error {
 	}
 	_, _ = fmt.Printf("%s\n", string(b))
 
+	//What could be read is worth having, so it is printed either way.
+	if n := unreadable.Load(); n > 0 {
+		return fmt.Errorf("this export is incomplete: %d secret(s), version(s), or folder(s) could not be read (permission denied)", n)
+	}
 	return nil
 }
 

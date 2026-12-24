@@ -1048,6 +1048,12 @@ func (v *Vault) DeleteTree(root string, opts DeleteOpts) error {
 	})
 	if err == nil {
 		err = v.deleteTreeRoot(rawRoot, opts)
+		//A folder holds no secret of its own, and a root that did hold one was
+		// deleted along with the rest. The root is only missing when the walk
+		// came across nothing at all.
+		if IsNotFound(err) && (len(secrets) > 0 || skipped.Load() > 0) {
+			err = nil
+		}
 	}
 
 	if n := skipped.Load(); n > 0 {

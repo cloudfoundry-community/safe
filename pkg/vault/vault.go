@@ -56,6 +56,10 @@ type Vault struct {
 	// passes; a seam so tests assert requested waits instead of serving
 	// them. See sleepBeforeRetry.
 	casSleep func(ctx context.Context, d time.Duration) error
+
+	// sealSleep waits out the interval between the seal-status polls that
+	// Unseal makes, and is a seam for the same reason.
+	sealSleep func(ctx context.Context, d time.Duration) error
 }
 
 type VaultConfig struct {
@@ -167,6 +171,7 @@ func NewVault(conf VaultConfig) (*Vault, error) {
 		versionsCache: map[string][]vaultkv.KVVersion{},
 		versionsGen:   map[string]uint64{},
 		casSleep:      sleepBackoff,
+		sealSleep:     sleepBackoff,
 	}, nil
 }
 

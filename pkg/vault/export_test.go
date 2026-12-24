@@ -42,6 +42,15 @@ func SetCASSleepForTest(v *Vault, fn func(ctx context.Context, d time.Duration) 
 	return func() { v.casSleep = orig }
 }
 
+// SetSealSleepForTest replaces the wait between the seal-status polls that
+// v.Unseal makes, so tests can count the waits instead of serving them. Call
+// the returned restore func (typically via t.Cleanup) to put the real one back.
+func SetSealSleepForTest(v *Vault, fn func(ctx context.Context, d time.Duration) error) (restore func()) {
+	orig := v.sealSleep
+	v.sealSleep = fn
+	return func() { v.sealSleep = orig }
+}
+
 // CASBackoffCeilingForTest exposes the upper bound the check-and-set retry
 // backoff draws under for retry pass number attempt (1-based), for tests
 // in vault_test that assert the schedule stays bounded without pinning the

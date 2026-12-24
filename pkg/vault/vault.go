@@ -1806,30 +1806,6 @@ func (v *Vault) KVMounts() ([]string, error) {
 	return append(kvs, generics...), nil
 }
 
-func DecodeErrorResponse(body []byte) error {
-	var raw map[string]any
-
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return fmt.Errorf("received non-200 with non-JSON payload:\n%s", body)
-	}
-
-	if rawErrors, ok := raw["errors"]; ok {
-		var errors []string
-		if elems, ok := rawErrors.([]any); ok {
-			for _, elem := range elems {
-				if err, ok := elem.(string); ok {
-					errors = append(errors, err)
-				}
-			}
-			return fmt.Errorf("%s", strings.Join(errors, "\n"))
-		} else {
-			return fmt.Errorf("received unexpected format of Vault error messages:\n%v", errors)
-		}
-	} else {
-		return fmt.Errorf("received non-200 with no error messagess:\n%v", raw)
-	}
-}
-
 // FindSigningCA returns the authority that should sign cert, and the path it
 // was read from. A certificate signs itself when it is named as its own
 // authority or when it already carries its own signature; otherwise the

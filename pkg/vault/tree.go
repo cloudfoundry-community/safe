@@ -444,6 +444,9 @@ func (v *Vault) constructTree(path string, opts TreeOpts) (*secretTree, error) {
 // Only use this for the base for the initial node of the tree. You can infer
 // type much faster than this if you know the operation that retrieved it in the
 // first place.
+//
+// The name is a literal Vault path and is not parsed: a caret and a number at
+// the end belong to the name, and callers deal with versions themselves.
 func (t *secretTree) populateNodeType(v *Vault) error {
 	if t.Name == "/" {
 		t.Type = treeTypeRoot
@@ -454,14 +457,6 @@ func (t *secretTree) populateNodeType(v *Vault) error {
 	t.MountVersion, err = v.MountVersion(t.Name)
 	if err != nil {
 		return err
-	}
-
-	_, _, version := ParsePath(t.Name)
-	if version > 0 {
-		_, err = v.Read(t.Name)
-		if err != nil {
-			return err
-		}
 	}
 
 	err = v.verifyMetadataExists(t.Name)

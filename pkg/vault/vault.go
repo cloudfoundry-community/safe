@@ -565,7 +565,7 @@ const (
 // same conflict across the whole window instead of clustering them near
 // its start.
 func casBackoff(attempt int) time.Duration {
-	return rand.N(casBackoffCeiling(attempt) + 1)
+	return rand.N(casBackoffCeiling(attempt) + 1) // #nosec G404 -- retry jitter, nothing depends on it being unpredictable
 }
 
 // casBackoffCeiling returns the upper bound (inclusive) casBackoff draws

@@ -160,7 +160,7 @@ func retryableFailure(resp *http.Response, err error) bool {
 // [100 ms, 200 ms) and attempt 2 within [200 ms, 400 ms).
 func jitteredBackoff(attempt int) time.Duration {
 	d := retryBackoffBase << (attempt - 1)
-	return d + rand.N(d)
+	return d + rand.N(d) // #nosec G404 -- retry jitter, nothing depends on it being unpredictable
 }
 
 // maxRetryAfterSeconds is the largest delay-seconds value that survives

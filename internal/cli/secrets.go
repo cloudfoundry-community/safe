@@ -1166,14 +1166,17 @@ func (c *CLI) cmdImport(command string, args ...string) error {
 	if _, err := rc.Apply(opt.UseTarget); err != nil {
 		return err
 	}
-	b, err := io.ReadAll(os.Stdin)
-	if err != nil {
-		return err
-	}
-
 	if opt.SkipIfExists {
 		_, _ = fmt.Fprintf(os.Stderr, "@R{!!} @C{--no-clobber} @R{is incompatible with} @C{safe import}\n")
 		return r.Usage("import")
+	}
+	if len(args) > 0 {
+		// Not an error, because scripts that name a path here work today.
+		_, _ = fmt.Fprintf(os.Stderr, "@Y{safe import ignores its arguments (%s). It reads the export from standard input, and writes every secret to the path it names.}\n", strings.Join(args, " "))
+	}
+	b, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
 	}
 
 	v := connect(true)

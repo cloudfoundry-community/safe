@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/cloudfoundry-community/safe/pkg/prompt"
 	"github.com/cloudfoundry-community/safe/pkg/vault"
@@ -36,6 +37,9 @@ func parseKeyVal(key string, quiet bool) (string, string, bool, error) {
 			if err != nil {
 				return l[0], "", true, fmt.Errorf("failed to read from standard input: %s", err)
 			}
+			if !utf8.Valid(b) {
+				return l[0], "", true, notUTF8Error(l[0], "standard input")
+			}
 			if !quiet {
 				_, _ = ansi.Fprintf(os.Stderr, "%s: <@M{$stdin}\n", l[0])
 			}
@@ -46,12 +50,22 @@ func parseKeyVal(key string, quiet bool) (string, string, bool, error) {
 		if err != nil {
 			return l[0], "", true, fmt.Errorf("failed to read contents of %s: %s", l[1], err)
 		}
+		if !utf8.Valid(b) {
+			return l[0], "", true, notUTF8Error(l[0], l[1])
+		}
 		if !quiet {
 			_, _ = ansi.Fprintf(os.Stderr, "%s: <@C{%s}\n", l[0], l[1])
 		}
 		return l[0], string(b), false, nil
 	}
 	return key, "", true, nil
+}
+
+// notUTF8Error refuses what source holds as the value of key. Vault keeps a
+// value as a JSON string, and encoding one replaces every byte that is not
+// valid UTF-8, so what came back out would not be what went in.
+func notUTF8Error(key, source string) error {
+	return fmt.Errorf("cannot store %s: %s is not valid UTF-8 text, and Vault would not keep it intact; encode it first, for example with base64", key, source)
 }
 
 // expandValueArg resolves the @-prefix conventions for `safe values`

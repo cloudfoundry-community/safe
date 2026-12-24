@@ -1417,6 +1417,12 @@ func (v *Vault) copySecret(oldpath, newpath string, opts MoveCopyOpts) (copied b
 		return false, fmt.Errorf("performing a deep copy of a specified version is not supported")
 	}
 
+	//A deep copy wipes its destination before writing to it, which here would
+	// be wiping the source.
+	if opts.Deep && sameSecretOrKey(oldpath, newpath) {
+		return false, fmt.Errorf("cannot deep copy `%s' to `%s': they are the same secret", oldpath, newpath)
+	}
+
 	var toWrite []*Secret
 	if srcKey != "" { //Just a single key.
 		if opts.Deep {
@@ -1493,6 +1499,18 @@ func (v *Vault) copySecret(oldpath, newpath string, opts MoveCopyOpts) (copied b
 	return true, nil
 }
 
+// sameSecretOrKey reports whether a copy from src to dst would land on the very
+// thing it reads, however differently the two are spelled. A key copied to a
+// path that names no key keeps its name, so that counts as naming the same key.
+func sameSecretOrKey(src, dst string) bool {
+	srcPath, srcKey, _ := ParsePath(src)
+	dstPath, dstKey, _ := ParsePath(dst)
+	if srcKey != "" && dstKey == "" {
+		dstKey = srcKey
+	}
+	return srcPath == dstPath && srcKey == dstKey
+}
+
 // MoveCopyTree will recursively copy all nodes from the root to the new location.
 // This function will get confused about 'secret:key' syntax, so don't let those
 // get routed here - they don't make sense for a recursion anyway.
@@ -1509,6 +1527,13 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 	// falling back to a shallow copy plus a versionless delete.
 	if opts.DeletedVersions && !opts.Deep {
 		return fmt.Errorf("DeletedVersions requires Deep to be set")
+	}
+	verb := "copy"
+	if move {
+		verb = "move"
+	}
+	if rawOldRoot == rawNewRoot {
+		return fmt.Errorf("cannot recursively %s `%s' to `%s': they are the same path", verb, oldRoot, newRoot)
 	}
 	//The walk wants the literal Vault paths ParsePath returned. The prefix
 	// replace below works in the escaped syntax that entry paths encode to,
@@ -1537,10 +1562,6 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 		return err
 	}
 	if n := skipped.Load(); n > 0 {
-		verb := "copy"
-		if move {
-			verb = "move"
-		}
 		return fmt.Errorf("cannot recursively %s %s: %d secret(s) or version(s) under it could not be read (permission denied)", verb, oldRoot, n)
 	}
 
@@ -1613,6 +1634,11 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 func (v *Vault) Move(oldpath, newpath string, opts MoveCopyOpts) error {
 	oldpath = Canonicalize(oldpath)
 	newpath = Canonicalize(newpath)
+
+	//The delete that finishes a move would remove what the copy just wrote.
+	if sameSecretOrKey(oldpath, newpath) {
+		return fmt.Errorf("cannot move `%s' to `%s': they are the same", oldpath, newpath)
+	}
 
 	err := v.canSemanticallyDelete(oldpath)
 	if err != nil {

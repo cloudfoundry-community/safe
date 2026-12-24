@@ -248,6 +248,20 @@ func saveOver(s *vault.Secret, x *vault.X509) error {
 	return nil
 }
 
+// saveNew saves x at path unless there is a secret there, which it reports as
+// taken and leaves alone.
+func saveNew(v *vault.Vault, path string, x *vault.X509) (taken bool, err error) {
+	out, err := x.Secret(false)
+	if err != nil {
+		return false, err
+	}
+	_, err = v.Update(path, func(_ *vault.Secret, exists bool) (*vault.Secret, bool, error) {
+		taken = exists
+		return out, !exists, nil
+	})
+	return taken, err
+}
+
 // signCertsUnderCA reserves one serial per certificate from the CA's
 // counter, signs each certificate, and saves the CA over s, the secret it was
 // parsed from — the counter advanced past the whole batch, the revocation
@@ -355,6 +369,12 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 		}
 	}
 
+	refuse := func(target *issueTarget) {
+		if !opt.Quiet {
+			_, _ = fmt.Fprintf(os.Stderr, "@R{Cowardly refusing to create a new certificate in} @C{%s} @R{as it is already present in Vault}\n", target.arg)
+		}
+	}
+
 	v := connect(true)
 	if opt.SkipIfExists {
 		//One read per destination decides every skip before a key is
@@ -370,9 +390,7 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 		for i, target := range targets {
 			switch err := readErrs[i]; {
 			case err == nil:
-				if !opt.Quiet {
-					_, _ = fmt.Fprintf(os.Stderr, "@R{Cowardly refusing to create a new certificate in} @C{%s} @R{as it is already present in Vault}\n", target.arg)
-				}
+				refuse(target)
 			case vault.IsNotFound(err):
 				kept = append(kept, target)
 			default:
@@ -551,11 +569,25 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 		}
 	}
 
+	//Generating the keys took time, and with --no-clobber a secret that was
+	// created in it is as good a reason not to write as one that was there
+	// at the start. Each write asks again, under check-and-set, and the
+	// notices replay in argument order as they do above.
 	writeErrs := make([]error, len(targets))
+	taken := make([]bool, len(targets))
 	_ = parallel.EachLimit(context.Background(), targets, parallel.IOLimit(), func(_ context.Context, i int, target *issueTarget) error {
-		writeErrs[i] = target.cert.SaveTo(v, target.arg, opt.SkipIfExists)
+		if opt.SkipIfExists {
+			taken[i], writeErrs[i] = saveNew(v, target.arg, target.cert)
+		} else {
+			writeErrs[i] = target.cert.SaveTo(v, target.arg, false)
+		}
 		return nil
 	})
+	for i, target := range targets {
+		if taken[i] {
+			refuse(target)
+		}
+	}
 
 	var failures []error
 	for i, target := range targets {
@@ -574,7 +606,7 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 	// accounted for and the certificates that did write stand. Say which,
 	// so a partial batch reads as partial rather than silently half-done.
 	for i, target := range targets {
-		if writeErrs[i] == nil {
+		if writeErrs[i] == nil && !taken[i] {
 			_, _ = fmt.Fprintf(os.Stderr, "@G{wrote} @C{%s}\n", target.arg)
 		}
 	}

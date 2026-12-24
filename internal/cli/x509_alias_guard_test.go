@@ -61,6 +61,11 @@ func TestReissueSelfSignsThroughAnEscapedAlias(t *testing.T) {
 	if got := x.Certificate.Issuer.CommonName; got != "aliased" {
 		t.Errorf("issuer = %q, want aliased", got)
 	}
+	//The names match even when the signature was made with the key that the
+	// reissue replaced, so check the signature against the stored key.
+	if err := x.Certificate.CheckSignatureFrom(x.Certificate); err != nil {
+		t.Errorf("the stored authority did not sign itself: %v", err)
+	}
 }
 
 func TestRenewSelfSignsThroughAnEscapedAlias(t *testing.T) {

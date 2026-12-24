@@ -1839,12 +1839,14 @@ func DecodeErrorResponse(body []byte) error {
 func (v *Vault) FindSigningCA(cert *X509, certPath string, signPath string) (*X509, string, error) {
 	/* find the CA */
 	if signPath != "" {
-		// Compared canonicalized: a leading or trailing slash, or a doubled
-		// one, still names the same secret as certPath, and Sign's
-		// CA-rotation branch (ca == x) depends on this returning the
+		// Compared parsed: a leading or trailing slash, a doubled one, or an
+		// escaped character still names the same secret as certPath, and
+		// Sign's CA-rotation branch (ca == x) depends on this returning the
 		// certificate object itself -- by pointer identity -- for that
 		// case, not a second copy read back from the Vault.
-		if Canonicalize(certPath) == Canonicalize(signPath) {
+		certSecret, _, _ := ParsePath(certPath)
+		signSecret, _, _ := ParsePath(signPath)
+		if certSecret == signSecret {
 			return cert, certPath, nil
 		} else {
 			s, err := v.Read(signPath)

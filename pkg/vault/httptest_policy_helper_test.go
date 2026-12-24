@@ -32,6 +32,16 @@ func (f *fakeVault) refuseWritesAfter(path string, n int) {
 	f.refusedWrites[path] = n
 }
 
+// refuseVersionDeletes makes deleting named versions of a v2 secret return 403.
+func (f *fakeVault) refuseVersionDeletes(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.refusedDeletes == nil {
+		f.refusedDeletes = map[string]bool{}
+	}
+	f.refusedDeletes[path] = true
+}
+
 // handleCapabilitiesSelf answers POST /v1/sys/capabilities-self.
 func (f *fakeVault) handleCapabilitiesSelf(w http.ResponseWriter, r *http.Request) {
 	f.mu.RLock()

@@ -78,6 +78,10 @@ type fakeVault struct {
 	// accepted before the rest return 403. See refuseWritesAfter.
 	refusedWrites map[string]int
 
+	// refusedDeletes marks v2 secret paths whose versions cannot be deleted.
+	// See refuseVersionDeletes.
+	refusedDeletes map[string]bool
+
 	// pki holds registered PKI mount names (for sys/mounts responses).
 	pki map[string]bool
 

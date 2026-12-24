@@ -970,6 +970,15 @@ func (w *treeWorker) workGet(t secretTree) ([]secretTree, error) {
 	}
 
 	s, err := w.vault.Read(EncodePath(path, "", uint64(t.Version)))
+	//The version was only undeleted to be read, so it is deleted again before
+	// anything else, and above all before a failed read returns.
+	if t.Deleted {
+		delErr := w.vault.client.Delete(path, &vaultkv.KVDeleteOpts{Versions: []uint{t.Version}})
+		w.vault.invalidateVersions(path)
+		if delErr != nil {
+			return nil, fmt.Errorf("version %d of `%s' was undeleted to read it and could not be deleted again, so it can still be read: %w", t.Version, path, delErr)
+		}
+	}
 	//For v1 backends, this is the first non-list Vault access; for v2
 	// backends, workVersions already read the metadata, but a policy can
 	// grant metadata and deny the data read separately, so this is where
@@ -981,14 +990,6 @@ func (w *treeWorker) workGet(t secretTree) ([]secretTree, error) {
 			return nil, nil
 		}
 		return nil, err
-	}
-
-	if t.Deleted {
-		err = w.vault.client.Delete(path, &vaultkv.KVDeleteOpts{Versions: []uint{t.Version}})
-		w.vault.invalidateVersions(path)
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	version := t.Version

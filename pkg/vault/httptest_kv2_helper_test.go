@@ -197,6 +197,10 @@ func (f *fakeVault) handleKVv2(w http.ResponseWriter, r *http.Request, mount, su
 		}
 		f.serveV2Metadata(w, r, path)
 	case "delete":
+		if f.refusedDeletes[path] {
+			jsonErr(w, http.StatusForbidden, "permission denied")
+			return
+		}
 		f.applyToVersions(w, r, path, func(v *fakeV2Version) {
 			if !v.destroyed {
 				v.deleted = true

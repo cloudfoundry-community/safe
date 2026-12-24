@@ -1091,12 +1091,29 @@ func count(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
+// selfSigned reports whether a certificate is its own issuer. The names are
+// compared as encoded, because Subject and Issuer leave out the attributes
+// safe does not print, and a certificate may still share its name with the CA
+// that signed it, which the key identifiers tell apart. A certificate that has
+// not been through its encoding has only the printed names to compare.
+func selfSigned(cert *vault.X509) bool {
+	x := cert.Certificate
+	if len(x.RawSubject) == 0 || len(x.RawIssuer) == 0 {
+		return cert.Subject() == cert.Issuer()
+	}
+	if !bytes.Equal(x.RawSubject, x.RawIssuer) {
+		return false
+	}
+	return len(x.SubjectKeyId) == 0 || len(x.AuthorityKeyId) == 0 ||
+		bytes.Equal(x.SubjectKeyId, x.AuthorityKeyId)
+}
+
 // printX509 renders the human-readable detail block for a single
 // certificate to w. Output is identical to the original inline
 // rendering in cmdX509Show (go-ansi Printf is Fprintf to os.Stdout).
 func printX509(w io.Writer, cert *vault.X509) {
 	_, _ = fmt.Fprintf(w, "  @G{%s}\n\n", cert.Subject())
-	if cert.Subject() != cert.Issuer() {
+	if !selfSigned(cert) {
 		_, _ = fmt.Fprintf(w, "  issued by: @C{%s}\n", cert.Issuer())
 		for i := range cert.Intermediaries {
 			_, _ = fmt.Fprintf(w, "        via: @C{%s}\n", cert.IntermediarySubject(i))

@@ -169,7 +169,7 @@ func (c *CLI) cmdX509Validate(command string, args ...string) error {
 			err = cert.Certificate.CheckSignatureFrom(ca.Certificate)
 
 			if err != nil {
-				return fmt.Errorf("%s was not signed by %s", path, opt.X509.Validate.SignedBy)
+				return fmt.Errorf("%s was not signed by %s: %s", path, opt.X509.Validate.SignedBy, err)
 			}
 		}
 

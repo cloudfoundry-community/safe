@@ -19,6 +19,7 @@ import (
 	fmt "github.com/jhunt/go-ansi"
 
 	"github.com/cloudfoundry-community/safe/internal/parallel"
+	"github.com/cloudfoundry-community/safe/pkg/prompt"
 	"github.com/cloudfoundry-community/safe/pkg/rc"
 	"github.com/cloudfoundry-community/safe/pkg/vault"
 	"github.com/cloudfoundry-community/safe/pkg/yamlenc"
@@ -1195,7 +1196,7 @@ func (c *CLI) cmdImport(command string, args ...string) error {
 		// Not an error, because scripts that name a path here work today.
 		_, _ = fmt.Fprintf(os.Stderr, "@Y{safe import ignores its arguments (%s). It reads the export from standard input, and writes every secret to the path it names.}\n", strings.Join(args, " "))
 	}
-	b, err := io.ReadAll(os.Stdin)
+	b, err := io.ReadAll(prompt.Stdin())
 	if err != nil {
 		return err
 	}

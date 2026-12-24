@@ -57,7 +57,7 @@ func parseKeyVal(key string, quiet bool) (string, string, bool, error) {
 		}
 
 		if l[1] == "-" {
-			b, err := io.ReadAll(os.Stdin)
+			b, err := io.ReadAll(prompt.Stdin())
 			if err != nil {
 				return l[0], "", true, fmt.Errorf("failed to read from standard input: %s", err)
 			}
@@ -106,7 +106,7 @@ func expandValueArg(arg string) (string, error) {
 	case strings.HasPrefix(arg, "@@"):
 		return arg[1:], nil
 	case arg == "@-":
-		b, err := io.ReadAll(os.Stdin)
+		b, err := io.ReadAll(prompt.Stdin())
 		if err != nil {
 			return "", fmt.Errorf("failed to read from standard input: %s", err)
 		}

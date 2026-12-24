@@ -13,11 +13,18 @@ import (
 	"golang.org/x/term"
 )
 
-var in *bufio.Reader
+// in buffers standard input, so it can be holding input that os.Stdin no longer
+// has. Everything that reads standard input has to go through it. source is the
+// file it wraps, or nil when SetReader supplied the reader.
+var (
+	in     *bufio.Reader
+	source *os.File
+)
 
 // SetReader replaces the reader used by Normal and readline. Passing nil resets
 // to the default (os.Stdin). Call this in tests to inject deterministic input.
 func SetReader(r io.Reader) {
+	source = nil
 	if r == nil {
 		in = nil
 		return
@@ -25,16 +32,28 @@ func SetReader(r io.Reader) {
 	in = bufio.NewReader(r)
 }
 
+// stdin returns the shared reader, wrapping os.Stdin the first time and again
+// whenever it has been replaced since.
+func stdin() *bufio.Reader {
+	if in == nil || source != nil && source != os.Stdin {
+		in, source = bufio.NewReader(os.Stdin), os.Stdin
+	}
+	return in
+}
+
+// Stdin returns the reader the prompts take their input from. Use it to read
+// all of standard input: a prompt that came first will have read ahead, and
+// what it took beyond its own line is only to be had from here.
+func Stdin() io.Reader {
+	return stdin()
+}
+
 // readLine reads a single line from the input reader without terminating the
 // process. It returns io.EOF only when the input is exhausted and no data
 // remains; a final line without a trailing newline is returned with a nil
 // error, because ReadString hands back the data it read alongside io.EOF.
 func readLine() (string, error) {
-	if in == nil {
-		in = bufio.NewReader(os.Stdin)
-	}
-
-	s, err := in.ReadString('\n')
+	s, err := stdin().ReadString('\n')
 	line := strings.TrimSuffix(strings.TrimSuffix(s, "\r\n"), "\n")
 	if err != nil {
 		if errors.Is(err, io.EOF) && line != "" {

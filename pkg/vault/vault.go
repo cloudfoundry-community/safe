@@ -1024,12 +1024,19 @@ func (v *Vault) DeleteTree(root string, opts DeleteOpts) error {
 	if key != "" || version != 0 {
 		return fmt.Errorf("cannot recursively delete a specific key or version (%s)", root)
 	}
-	//ParsePath unescaped the root. The walk and the mount lookup want that
-	// literal Vault path; deleteEntireSecret parses its argument again, so it
-	// gets the escaped form back.
+	//ParsePath unescaped the root, which is what the walk wants. Messages show
+	// it the way it would be typed.
 	root = EncodePath(rawRoot, "", 0)
 
-	secrets, err := v.ConstructSecrets(rawRoot, TreeOpts{FetchKeys: false, SkipVersionInfo: true, AllowDeletedSecrets: true})
+	//The walk skips a folder it is not allowed to list, and whatever is in
+	// there stays. Counting the skips lets the caller be told.
+	var skipped atomic.Uint64
+	secrets, err := v.ConstructSecrets(rawRoot, TreeOpts{
+		FetchKeys:           false,
+		SkipVersionInfo:     true,
+		AllowDeletedSecrets: true,
+		SkippedForbidden:    &skipped,
+	})
 	if err != nil {
 		return err
 	}
@@ -1039,20 +1046,33 @@ func (v *Vault) DeleteTree(root string, opts DeleteOpts) error {
 	err = parallel.EachLimit(context.Background(), secrets.Paths(), parallel.IOLimit(), func(_ context.Context, _ int, path string) error {
 		return v.deleteEntireSecret(path, opts.Destroy, opts.All)
 	})
-	if err != nil {
-		return err
+	if err == nil {
+		err = v.deleteTreeRoot(rawRoot, opts)
 	}
 
+	if n := skipped.Load(); n > 0 {
+		//Plain errors, with any other failure flattened into the text: rm
+		// --force drops whatever answers to IsNotFound, and must not drop this.
+		if err != nil {
+			return fmt.Errorf("%d path(s) under `%s' could not be inspected (permission denied) and may still hold secrets, and deleting the rest failed: %v", n, root, err)
+		}
+		return fmt.Errorf("%d path(s) under `%s' could not be inspected (permission denied) and may still hold secrets; everything else was deleted", n, root)
+	}
+	return err
+}
+
+// deleteTreeRoot deletes the secret at the literal path rawRoot itself, which
+// DeleteTree leaves for last. A mount has no secret of its own to delete.
+// deleteEntireSecret parses its argument again, so it gets the escaped form.
+func (v *Vault) deleteTreeRoot(rawRoot string, opts DeleteOpts) error {
 	mount, err := v.Client().MountPath(rawRoot)
 	if err != nil {
 		return err
 	}
-
-	if strings.Trim(rawRoot, "/") != strings.Trim(mount, "/") {
-		err = v.deleteEntireSecret(root, opts.Destroy, opts.All)
+	if strings.Trim(rawRoot, "/") == strings.Trim(mount, "/") {
+		return nil
 	}
-
-	return err
+	return v.deleteEntireSecret(EncodePath(rawRoot, "", 0), opts.Destroy, opts.All)
 }
 
 type DeleteOpts struct {

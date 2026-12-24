@@ -60,6 +60,19 @@ func warnIfReparenting(cert, ca *vault.X509, caPath string) {
 		caPath, cert.Issuer(), ca.Subject())
 }
 
+// warnIfPathTooShort says so on standard error when ca, itself limited to
+// signing certificates that are not authorities, is about to sign one that is.
+// The result is made as asked, and looks fine until a client is shown
+// something it issued.
+func warnIfPathTooShort(ca *vault.X509, caPath string) {
+	if ca.Certificate.MaxPathLen != 0 || !ca.Certificate.MaxPathLenZero {
+		return
+	}
+	_, _ = fmt.Fprintf(os.Stderr,
+		"@Y{!!} @C{%s} has a path length limit of 0; clients will reject certificates issued by any authority it signs\n",
+		caPath)
+}
+
 func (c *CLI) cmdX509(command string, args ...string) error {
 	r := c.r
 
@@ -465,6 +478,7 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 		var (
 			keys   []crypto.Signer
 			joined bool
+			warned bool
 		)
 
 		//The read-modify-write: the read that used to live in the keygen
@@ -492,6 +506,10 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 			// content may have changed under a conflict.
 			if err := checkAuthority(ca, opt.X509.Issue.SignedBy); err != nil {
 				return nil, false, err
+			}
+			if opt.X509.Issue.CA && !warned {
+				warned = true
+				warnIfPathTooShort(ca, opt.X509.Issue.SignedBy)
 			}
 			if !joined {
 				drawn := <-keysCh
@@ -648,6 +666,9 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 		return err
 	}
 	warnIfReparenting(cert, ca, caPath)
+	if cert.IsCA() && ca != cert {
+		warnIfPathTooShort(ca, caPath)
+	}
 
 	if len(opt.X509.Reissue.Name) > 0 {
 		ips, dns, email := vault.CategorizeSANs(uniq(opt.X509.Reissue.Name))
@@ -792,6 +813,9 @@ func (c *CLI) cmdX509Renew(command string, args ...string) error {
 		return err
 	}
 	warnIfReparenting(cert, ca, caPath)
+	if cert.IsCA() && ca != cert {
+		warnIfPathTooShort(ca, caPath)
+	}
 
 	if len(opt.X509.Renew.Name) > 0 {
 		ips, dns, email := vault.CategorizeSANs(uniq(opt.X509.Renew.Name))

@@ -489,11 +489,9 @@ func (c *CLI) cmdLocal(command string, args ...string) error {
 	defer setSignalTeardown(nil)
 
 	// rc.Read(), not rc.Apply(""): cmdLocal only needs the parsed config, not
-	// Apply's environment side effects. Apply, when the current target
-	// carries ca_certs, writes them to a temp file and installs its own
-	// os.Interrupt handler -- re-arming SIGINT delivery after the Ignore
-	// above and killing safe local before its teardown runs the moment the
-	// configured target happens to use a private CA.
+	// Apply's environment side effects. The configured target is not the
+	// server started here, so its address, token, and CA certificates have
+	// no business in this environment.
 	cfg, err := rc.Read()
 	if err != nil {
 		return err

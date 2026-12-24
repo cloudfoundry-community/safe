@@ -3,7 +3,6 @@ package rc
 import (
 	"errors"
 	"os"
-	"os/signal"
 	"runtime"
 	"strings"
 	"sync"
@@ -14,7 +13,6 @@ import (
 
 var toCleanup []string
 var cleanupLock sync.Mutex
-var cleanupSignalOnce sync.Once
 
 type Config struct {
 	Version int               `yaml:"version"`
@@ -269,20 +267,6 @@ func writeTempCACerts(certs []string) (string, error) {
 
 	toCleanup = append(toCleanup, caFile.Name())
 
-	// Install the interrupt handler exactly once, regardless of how many
-	// targets write CA certs, so we don't accumulate a goroutine and signal
-	// channel per call. On interrupt, remove every temp file then terminate.
-	cleanupSignalOnce.Do(func() {
-		sigChan := make(chan os.Signal, 1)
-		signal.Notify(sigChan, os.Interrupt)
-		go func() {
-			if _, ok := <-sigChan; ok {
-				Cleanup()
-				os.Exit(1)
-			}
-		}()
-	})
-
 	return caFile.Name(), nil
 }
 
@@ -534,7 +518,8 @@ func (c *Config) Vault(which string) (*Vault, error) {
 }
 
 // Cleanup will clean up any temporary files that the rc package may have made.
-// Cleanup is thread-safe and can be called multiple times.
+// Cleanup is thread-safe and can be called multiple times. This package does
+// not handle signals, so a program that exits on one has to call Cleanup.
 func Cleanup() {
 	cleanupLock.Lock()
 	for _, filename := range toCleanup {

@@ -7,6 +7,8 @@ import (
 	"syscall"
 
 	"golang.org/x/term"
+
+	"github.com/cloudfoundry-community/safe/pkg/rc"
 )
 
 // signalTeardownMu guards signalTeardownFn, the hook a running command
@@ -60,6 +62,9 @@ func Signals() {
 // terminal back to prev unless that is nil.
 func waitForSignals(s <-chan os.Signal, prev *term.State) {
 	for sig := range s {
+		// First, because a hook below may end the process itself.
+		rc.Cleanup()
+
 		// A running `safe local` owns its own teardown -- its child engine,
 		// temp config, and registered target need cleaning up in a way this
 		// generic handler knows nothing about. SIGINT never reaches here for

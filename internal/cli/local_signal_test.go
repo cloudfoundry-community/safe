@@ -176,13 +176,12 @@ func startSafeLocalPiped(t *testing.T, home, name string, args ...string) (*loca
 	return p, r
 }
 
-// A previously-current target carrying ca_certs used to re-arm SIGINT
-// delivery through rc.Apply's temp-CA-cert cleanup handler, which killed
-// safe local outside its own teardown -- displacing the operator's real
-// target with a dead temporary one. SIGINT must still reach the normal,
-// engine-driven shutdown path (the engine dies from the signal too, since it
-// is delivered to the whole process group; that unblocks cmdLocal's own
-// wait) and restore `alpha` as current.
+// A previously-current target carrying ca_certs must not re-arm SIGINT
+// delivery, which would kill safe local outside its own teardown and displace
+// the operator's real target with a dead temporary one. SIGINT must still
+// reach the normal, engine-driven shutdown path (the engine dies from the
+// signal too, since it is delivered to the whole process group; that unblocks
+// cmdLocal's own wait) and restore `alpha` as current.
 func TestLocalSIGINTIgnoredEvenWithCACertCurrentTarget(t *testing.T) {
 	installFakeLocalVault(t)
 	home := t.TempDir()

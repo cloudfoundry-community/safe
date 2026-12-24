@@ -886,15 +886,17 @@ func (x X509) ValidForDomain(domain string) bool {
 				a = a[1:]
 				b = b[1:]
 			}
+			//A wildcard with more labels than the domain does not cover it,
+			// which leaves the rest of the names still to be asked.
 			if len(a) == 0 || len(b) == 0 || a[0] == "*" {
-				return false
+				continue
 			}
 
-			if strings.Join(a, ".") == strings.Join(b, ".") {
+			if strings.EqualFold(strings.Join(a, "."), strings.Join(b, ".")) {
 				return true
 			}
 		} else {
-			if valid == domain {
+			if strings.EqualFold(valid, domain) {
 				return true
 			}
 		}

@@ -265,19 +265,19 @@ func StartSOCKS5Server(dialFn func(string, string) (net.Conn, error)) (addr stri
 // itself creates the file on first use; so does safe now, and the first
 // connection asks about the host key as it does under ssh.
 func ensureKnownHostsFile(path string) error {
-	if _, err := os.Stat(path); err == nil {
+	if _, err := os.Stat(path); err == nil { // #nosec G703 -- path is $HOME/.ssh/known_hosts, derived from the invoking user's own HOME
 		return nil
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("could not read known_hosts file at `%s': %w", path, err)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil { // #nosec G703 -- path is $HOME/.ssh/known_hosts, derived from the invoking user's own HOME
 		return fmt.Errorf("could not create directory for known_hosts file at `%s': %w", path, err)
 	}
 
 	//O_EXCL so that a file written between the check above and here is left
 	// alone rather than emptied.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600) // #nosec G304 -- known_hosts path from user-controlled SAFE_KNOWN_HOSTS_FILE env var
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600) // #nosec G304,G703 -- path is $HOME/.ssh/known_hosts, derived from the invoking user's own HOME
 	if err != nil {
 		if os.IsExist(err) {
 			return nil

@@ -16,8 +16,21 @@ import (
 
 var ansiColorRegexp = regexp.MustCompile("\033\\[\\d+(;\\d+)?m")
 
+// readsFromFile reports whether arg, which holds an equals sign, is
+// nevertheless key@FILE: the at sign comes first, and everything after it
+// names a file that is there. Without the file, the at sign may belong to the
+// key, as it does in me@example.com=value.
+func readsFromFile(arg string) bool {
+	key, file, found := strings.Cut(arg, "@")
+	if !found || strings.Contains(key, "=") {
+		return false
+	}
+	info, err := os.Stat(file) // #nosec G703 - user intentionally supplies file path via key@file CLI syntax
+	return err == nil && !info.IsDir()
+}
+
 func parseKeyVal(key string, quiet bool) (string, string, bool, error) {
-	if strings.Contains(key, "=") {
+	if strings.Contains(key, "=") && !readsFromFile(key) {
 		l := strings.SplitN(key, "=", 2)
 		if l[1] == "" {
 			return l[0], "", false, nil

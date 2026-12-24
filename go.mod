@@ -14,7 +14,7 @@ require (
 	github.com/jhunt/go-envirotron v0.0.0-20191007155228-c8f2a184ad0f
 	github.com/mattn/go-isatty v0.0.24
 	github.com/tredoe/osutil v1.5.0
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	golang.org/x/term v0.49.0
 )

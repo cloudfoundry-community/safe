@@ -581,6 +581,102 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 	return parallel.NewErrors(failures...)
 }
 
+// asStored returns cert as it is now, for telling afterwards whether what is
+// kept in the Vault is still the certificate the changes to cert began with.
+func asStored(cert *vault.X509) *vault.X509 {
+	stored, certificate := *cert, *cert.Certificate
+	stored.Certificate = &certificate
+	return &stored
+}
+
+// resign signs cert under the authority at caPath and saves both. cert is the
+// certificate at path with the changes asked for, and stored is the same one
+// before any were made.
+//
+// Each save is a read-modify-write under check-and-set. The authority is
+// parsed from what each attempt reads, never reused, since producing its
+// secret advances the CRL number through the shared CRL pointer: a concurrent
+// issuance or revocation forces another attempt, with a fresh serial number,
+// rather than being overwritten.
+//
+// The certificate may be an authority as well, and then its serial counter
+// and its revocation list may move while it is being signed. They are not
+// part of what is being changed, so they are taken from what the save reads.
+// The certificate and its key are, so finding other ones there means that
+// somebody else has replaced them, and theirs stand.
+//
+// caPath and path can spell the same secret differently (a leading or
+// trailing slash, or an escaped caret or colon). ParsePath resolves both the
+// way the reads and writes do, which Canonicalize alone would not: it never
+// unescapes. When they are one secret, the certificate is its own authority:
+// it signs itself in the one save there is.
+func resign(v *vault.Vault, path string, stored, cert *vault.X509, caPath string, ttl time.Duration) error {
+	//Sign fills in an algorithm that is not set from the key it signs with.
+	// Each attempt starts from what was asked for, rather than from what the
+	// previous one settled on for a key that may have been replaced.
+	algorithm := cert.Certificate.SignatureAlgorithm
+
+	caSecret, _, _ := vault.ParsePath(caPath)
+	certSecret, _, _ := vault.ParsePath(path)
+	selfSigning := caSecret == certSecret
+	if !selfSigning {
+		_, err := v.Update(caPath, func(s *vault.Secret, exists bool) (*vault.Secret, bool, error) {
+			if !exists {
+				return nil, false, vault.NewSecretNotFoundError(caSecret)
+			}
+			ca, err := s.X509(true)
+			if err != nil {
+				return nil, false, err
+			}
+			if err := checkAuthority(ca, caPath); err != nil {
+				return nil, false, err
+			}
+			cert.Certificate.SignatureAlgorithm = algorithm
+			if err := ca.Sign(cert, ttl); err != nil {
+				return nil, false, err
+			}
+			if err := saveOver(s, ca); err != nil {
+				return nil, false, err
+			}
+			return s, true, nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	_, err := v.Update(path, func(s *vault.Secret, exists bool) (*vault.Secret, bool, error) {
+		if !exists {
+			return nil, false, vault.NewSecretNotFoundError(certSecret)
+		}
+		current, err := s.X509(true)
+		if err != nil {
+			return nil, false, err
+		}
+		if !sameCertificate(current, stored) {
+			return nil, false, fmt.Errorf("the certificate at %s was replaced by someone else in the meantime, and has been left as it is", path)
+		}
+		cert.Serial, cert.CRL = current.Serial, current.CRL
+		if selfSigning {
+			cert.Certificate.SignatureAlgorithm = algorithm
+			if err := cert.Sign(cert, ttl); err != nil {
+				return nil, false, err
+			}
+		}
+		if err := saveOver(s, cert); err != nil {
+			return nil, false, err
+		}
+		return s, true, nil
+	})
+	return err
+}
+
+// sameCertificate reports whether a and b are one certificate with one key.
+func sameCertificate(a, b *vault.X509) bool {
+	key, ok := a.PrivateKey.Public().(interface{ Equal(crypto.PublicKey) bool })
+	return ok && key.Equal(b.PrivateKey.Public()) && bytes.Equal(a.Certificate.Raw, b.Certificate.Raw)
+}
+
 func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 	opt := c.opt
 	r := c.r
@@ -612,6 +708,7 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 	if err != nil {
 		return err
 	}
+	stored := asStored(cert)
 
 	//Flag problems are knowable from the certificate just read and the
 	// flags alone, so the spec and every override are validated here,
@@ -719,73 +816,7 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 	}
 
 	cert.PrivateKey = newKey
-	//caPath and args[0] can spell the same secret differently (a leading or
-	// trailing slash, or an escaped caret or colon); FindSigningCA compares
-	// them as raw strings and, not recognizing the alias, reads the
-	// authority as a second, separate copy. ParsePath resolves both
-	// spellings the way the read and the write themselves resolve them,
-	// which Canonicalize alone would not: it never unescapes.
-	// Saving that copy back is then a second write to the record the
-	// reissued certificate below is about to overwrite anyway — one that
-	// carries a serial-counter increment the final write does not, since it
-	// lands on a copy that is discarded rather than the one that is saved.
-	// When they are the same record, the certificate IS the authority (by
-	// pointer identity through FindSigningCA): the self-sign happens here
-	// and the one write below carries it. Otherwise the CA save is a
-	// read-modify-write under check-and-set, signing against each
-	// attempt's freshly-parsed CA -- fresh serial, single CRL bump -- so a
-	// concurrent CA write forces a retry instead of being overwritten.
-	caSecret, _, _ := vault.ParsePath(caPath)
-	certSecret, _, _ := vault.ParsePath(args[0])
-	if caSecret == certSecret {
-		err = ca.Sign(cert, ttl)
-		if err != nil {
-			return err
-		}
-	} else {
-		_, err = v.Update(caPath, func(s *vault.Secret, exists bool) (*vault.Secret, bool, error) {
-			if !exists {
-				p, _, _ := vault.ParsePath(caPath)
-				return nil, false, vault.NewSecretNotFoundError(p)
-			}
-			fresh, err := s.X509(true)
-			if err != nil {
-				return nil, false, err
-			}
-			if err := checkAuthority(fresh, caPath); err != nil {
-				return nil, false, err
-			}
-			//Sign fills an unset algorithm from the key of the CA it is
-			// handed; reset per attempt so a retry re-derives from the
-			// fresh CA's key instead of validating the previous attempt's
-			// choice against it.
-			if opt.X509.Reissue.SigAlgorithm == "" {
-				cert.Certificate.SignatureAlgorithm = x509.UnknownSignatureAlgorithm
-			}
-			if err := fresh.Sign(cert, ttl); err != nil {
-				return nil, false, err
-			}
-			if err := saveOver(s, fresh); err != nil {
-				return nil, false, err
-			}
-			return s, true, nil
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	_, err = v.Update(args[0], func(s *vault.Secret, exists bool) (*vault.Secret, bool, error) {
-		if !exists {
-			p, _, _ := vault.ParsePath(args[0])
-			return nil, false, vault.NewSecretNotFoundError(p)
-		}
-		if err := saveOver(s, cert); err != nil {
-			return nil, false, err
-		}
-		return s, true, nil
-	})
-	if err != nil {
+	if err := resign(v, args[0], stored, cert, caPath, ttl); err != nil {
 		return err
 	}
 
@@ -825,6 +856,7 @@ func (c *CLI) cmdX509Renew(command string, args ...string) error {
 	if err != nil {
 		return err
 	}
+	stored := asStored(cert)
 
 	//Which authority signed this is a fact about the certificate as stored,
 	// and answering it reads the signature the certificate arrived with.
@@ -905,68 +937,7 @@ func (c *CLI) cmdX509Renew(command string, args ...string) error {
 		}
 	}
 
-	//caPath and args[0] can spell the same secret differently (a leading
-	// or trailing slash); FindSigningCA compares them as raw strings and,
-	// not recognizing the alias, reads the authority as a second, separate
-	// copy. When they are the same record, the certificate IS the
-	// authority (by pointer identity through FindSigningCA) and there is
-	// no separate CA record to guard -- the self-sign happens here and the
-	// one write below carries it. Otherwise the CA save is a
-	// read-modify-write under check-and-set: the signing and the CRL
-	// re-sign run against each attempt's freshly-parsed CA, so a
-	// concurrent issuance or revocation landing in between forces a
-	// retry that draws a fresh serial from the fresh counter -- never a
-	// reused parse, whose CRL number would double-bump.
-	caSecret, _, _ := vault.ParsePath(caPath)
-	certSecret, _, _ := vault.ParsePath(args[0])
-	if caSecret == certSecret {
-		if err := ca.Sign(cert, ttl); err != nil {
-			return err
-		}
-	} else {
-		_, err = v.Update(caPath, func(s *vault.Secret, exists bool) (*vault.Secret, bool, error) {
-			if !exists {
-				p, _, _ := vault.ParsePath(caPath)
-				return nil, false, vault.NewSecretNotFoundError(p)
-			}
-			fresh, err := s.X509(true)
-			if err != nil {
-				return nil, false, err
-			}
-			if err := checkAuthority(fresh, caPath); err != nil {
-				return nil, false, err
-			}
-			//Sign fills an unset algorithm from the key of the CA it is
-			// handed; reset per attempt so a retry re-derives from the
-			// fresh CA's key instead of validating the previous attempt's
-			// choice against it.
-			if opt.X509.Renew.SigAlgorithm == "" {
-				cert.Certificate.SignatureAlgorithm = x509.UnknownSignatureAlgorithm
-			}
-			if err := fresh.Sign(cert, ttl); err != nil {
-				return nil, false, err
-			}
-			if err := saveOver(s, fresh); err != nil {
-				return nil, false, err
-			}
-			return s, true, nil
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	_, err = v.Update(args[0], func(s *vault.Secret, exists bool) (*vault.Secret, bool, error) {
-		if !exists {
-			p, _, _ := vault.ParsePath(args[0])
-			return nil, false, vault.NewSecretNotFoundError(p)
-		}
-		if err := saveOver(s, cert); err != nil {
-			return nil, false, err
-		}
-		return s, true, nil
-	})
-	if err != nil {
+	if err := resign(v, args[0], stored, cert, caPath, ttl); err != nil {
 		return err
 	}
 

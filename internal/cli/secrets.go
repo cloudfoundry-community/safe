@@ -1263,8 +1263,9 @@ func (c *CLI) cmdImport(command string, args ...string) error {
 		// need to be deleted/destroyed. Distinct paths import concurrently at
 		// the IO width: imports are round trips, not compute.
 		pairs := importPairs(data)
+		skipped := make([]bool, len(pairs))
 
-		return parallel.EachLimit(context.Background(), pairs, parallel.IOLimit(), func(_ context.Context, _ int, pair importPair[importSecret]) error {
+		err := parallel.EachLimit(context.Background(), pairs, parallel.IOLimit(), func(_ context.Context, slot int, pair importPair[importSecret]) error {
 			path, secret := pair.path, pair.secret
 			s := vault.SecretEntry{
 				Path: path,
@@ -1275,10 +1276,6 @@ func (c *CLI) cmdImport(command string, args ...string) error {
 				firstVersion = 1
 			}
 
-			//A secret with no versions at all has no newest one to keep.
-			if opt.Import.Shallow && len(secret.versions) > 0 {
-				secret.versions = secret.versions[len(secret.versions)-1:]
-			}
 			for i := range secret.versions {
 				state := vault.SecretStateAlive
 				if secret.versions[i].destroyed {
@@ -1305,11 +1302,28 @@ func (c *CLI) cmdImport(command string, args ...string) error {
 				})
 			}
 
+			//Copy clears the destination before it writes, so with nothing to
+			// write it would only destroy what is there.
+			if len(s.Versions) == 0 {
+				skipped[slot] = true
+				return nil
+			}
+			//The newest version to keep is the newest one not ignored above.
+			if opt.Import.Shallow {
+				s.Versions = s.Versions[len(s.Versions)-1:]
+			}
+
 			return s.Copy(v, s.Path, vault.TreeCopyOpts{
 				Clear: true,
 				Pad:   !opt.Import.IgnoreDestroyed && !opt.Import.Shallow,
 			})
 		})
+		for i, pair := range pairs {
+			if skipped[i] {
+				_, _ = fmt.Fprintf(os.Stderr, "@Y{skipping %s: the export file has no version of it to import}\n", pair.path)
+			}
+		}
+		return err
 	}
 
 	v2Import := func(input []byte) error {

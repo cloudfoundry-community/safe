@@ -1157,19 +1157,36 @@ func (ca *X509) SignWithSerial(x *X509, ttl time.Duration, serial *big.Int) erro
 	// doing the signing. Left alone, the result claims to be self-signed while
 	// carrying a signature that only the discarded key can account for, and
 	// nothing can verify it.
+	//
+	// The subject key identifier is settled first: whether to keep the one the
+	// certificate has turns on the public key it arrived with, and the
+	// authority key identifier of a certificate signing itself is a copy of it.
+	x.Certificate.SubjectKeyId = x.subjectKeyID()
 	if ca == x {
 		ca.Certificate.PublicKey = x.PrivateKey.Public()
-		ca.Certificate.SubjectKeyId, _ = getKeyIDFromPublicKey(x.PrivateKey.Public())
 	}
 
 	x.Certificate.AuthorityKeyId = ca.getKeyID()
-	x.Certificate.SubjectKeyId, _ = getKeyIDFromPublicKey(x.PrivateKey.Public())
 	raw, err := x509.CreateCertificate(rand.Reader, x.Certificate, ca.Certificate, x.PrivateKey.Public(), ca.PrivateKey)
 	if err != nil {
 		return err
 	}
 	x.Certificate.Raw = raw
 	return nil
+}
+
+// subjectKeyID returns the identifier for the key x is about to be certified
+// for. One already there for that key is kept, whoever derived it: every
+// certificate a CA has issued names the CA by it, and renewing the CA with
+// another would leave them all without an issuer that openssl can find.
+func (x *X509) subjectKeyID() []byte {
+	current, ok := x.Certificate.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if ok && len(x.Certificate.SubjectKeyId) > 0 && current.Equal(x.PrivateKey.Public()) {
+		return x.Certificate.SubjectKeyId
+	}
+	//A key of a type safe derives no identifier for goes without one.
+	id, _ := getKeyIDFromPublicKey(x.PrivateKey.Public())
+	return id
 }
 
 func (cert *X509) getKeyID() []byte {
@@ -1196,7 +1213,10 @@ func getKeyIDFromPublicKey(key any) ([]byte, error) {
 		return sum[:], nil
 
 	case *ecdsa.PublicKey, ed25519.PublicKey:
-		// RFC 5280 method 1: SHA1 over the SubjectPublicKeyInfo DER.
+		// SHA1 over the whole SubjectPublicKeyInfo DER. RFC 5280 method 1
+		// hashes only the public key inside it, so what openssl derives for
+		// the same key is different. Preserved all the same, because the CAs
+		// safe has made are already named this way in what they issued.
 		der, err := x509.MarshalPKIXPublicKey(k)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal public key for key id: %w", err)

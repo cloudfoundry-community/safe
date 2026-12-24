@@ -238,12 +238,6 @@ func (c *CLI) cmdUuid(command string, args ...string) error {
 
 	} else {
 		path, key = args[0], "uuid"
-		//If the key looks like a full path with a :key at the end, then the user
-		//probably botched the args
-		if vault.PathHasKey(key) {
-			return fmt.Errorf("For secret `%s` and key `%s`: key cannot contain a key", path, key)
-		}
-
 	}
 	// The uuid was drawn above, before the read-modify-write: a
 	// check-and-set retry re-installs the same one against fresh state,

@@ -801,7 +801,7 @@ func (c *CLI) cmdUndelete(command string, args ...string) error {
 	return nil
 }
 
-func (c *CLI) cmdRevert(command string, args ...string) error {
+func (c *CLI) cmdRevert(command string, args ...string) (err error) {
 	opt := c.opt
 	r := c.r
 
@@ -857,6 +857,7 @@ func (c *CLI) cmdRevert(command string, args ...string) error {
 		return destroyedErr
 	}
 
+	isCurrent := targetVersion == uint64(allVersions[len(allVersions)-1].Version)
 	if versionObject.Deleted {
 		if !opt.Revert.Deleted {
 			return fmt.Errorf("%s; pass --deleted to undelete it, revert to it, and delete it again",
@@ -867,12 +868,23 @@ func (c *CLI) cmdRevert(command string, args ...string) error {
 		if err != nil {
 			return err
 		}
+
+		//An older version is undeleted only so that it can be read. Whatever
+		// becomes of the revert, clean up after ourselves.
+		if !isCurrent {
+			defer func() {
+				delErr := v.Delete(vault.EncodePath(secret, "", targetVersion), vault.DeleteOpts{})
+				if delErr != nil {
+					err = errors.Join(err, fmt.Errorf("could not delete version %d of %s again: %w", targetVersion, secret, delErr))
+				}
+			}()
+		}
 	}
 
 	//If the version to revert to is the current version, do nothing...
 	// unless its deleted, then either just undelete it or err, depending on
 	// if the -d flag is set
-	if targetVersion == uint64(allVersions[len(allVersions)-1].Version) {
+	if isCurrent {
 		return nil
 	}
 
@@ -883,21 +895,7 @@ func (c *CLI) cmdRevert(command string, args ...string) error {
 
 	//Write parses its argument as path:key syntax, so the literal path goes
 	// back to the escaped form before the revert is written.
-	err = v.Write(vault.EncodePath(secret, "", 0), toWrite)
-	if err != nil {
-		return err
-	}
-
-	//If we got this far and this is set, we must have undeleted a thing.
-	// Clean up after ourselves
-	if versionObject.Deleted {
-		err = v.Delete(vault.EncodePath(secret, "", targetVersion), vault.DeleteOpts{})
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return v.Write(vault.EncodePath(secret, "", 0), toWrite)
 }
 
 func (c *CLI) cmdExport(command string, args ...string) error {

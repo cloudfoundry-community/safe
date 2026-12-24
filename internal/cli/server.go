@@ -630,11 +630,23 @@ func (c *CLI) cmdLocal(command string, args ...string) error {
 	// address directly.
 	_ = os.Setenv("VAULT_ADDR", localVaultURL(address))
 
+	showSealKey := func(key string) {
+		_, _ = fmt.Fprintf(os.Stderr, "Your %s Seal Key is @M{%s}\n", engine.Title(), key)
+	}
+	sealKeyShown := false
+
 	token := ""
 	if len(keys) == 0 {
 		keys, token, err = v.Init(1, 1)
 		if err != nil {
 			die(fmt.Errorf("Unable to initialize the new (temporary) %s server: %w", engine.Title(), err))
+		}
+		if !opt.Local.Memory {
+			// This storage outlives the server, and only this key opens it
+			// again. Any step below can end safe, so the key is shown now,
+			// and --quiet does not apply to it.
+			showSealKey(keys[0])
+			sealKeyShown = true
 		}
 	}
 
@@ -726,7 +738,9 @@ func (c *CLI) cmdLocal(command string, args ...string) error {
 			_, _ = fmt.Fprintf(os.Stderr, "If you want to @Y{retain your secrets} be sure to @C{safe export}.\n")
 		} else {
 			_, _ = fmt.Fprintf(os.Stderr, "Storing data (encrypted) in @G{%s}\n", cmp.Or(opt.Local.File, opt.Local.Raft))
-			_, _ = fmt.Fprintf(os.Stderr, "Your %s Seal Key is @M{%s}\n", engine.Title(), keys[0])
+			if !sealKeyShown {
+				showSealKey(keys[0])
+			}
 		}
 		_, _ = fmt.Fprintf(os.Stderr, "Ctrl-C to shut down the %s server\n", engine.Title())
 	}

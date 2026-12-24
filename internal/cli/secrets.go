@@ -1200,10 +1200,24 @@ func (c *CLI) cmdImport(command string, args ...string) error {
 		// the same fail-fast semantics the version-2 loop below already
 		// has.
 		paths := make([]string, 0, len(data))
-		for path := range data {
-			paths = append(paths, path)
+		var empty []string
+		for path, secret := range data {
+			switch {
+			case secret == nil:
+				return fmt.Errorf("Could not interpret export file: %s is null, not a secret", path)
+			case secret.Empty():
+				empty = append(empty, path)
+			default:
+				paths = append(paths, path)
+			}
 		}
 		sort.Strings(paths)
+		//Export writes a secret it could not read as an empty one, and
+		// writing an empty secret deletes what is at the path.
+		sort.Strings(empty)
+		for _, path := range empty {
+			_, _ = fmt.Fprintf(os.Stderr, "@Y{skipping %s: it has no keys in the export file}\n", path)
+		}
 		wrote := make([]bool, len(paths))
 		err = parallel.EachLimit(context.Background(), paths, parallel.IOLimit(), func(_ context.Context, i int, path string) error {
 			//The keys of an export are literal Vault paths; Write reads its

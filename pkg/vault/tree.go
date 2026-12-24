@@ -597,7 +597,23 @@ func (s SecretEntry) Copy(v *Vault, dst string, opts TreeCopyOpts) error {
 		return err
 	}
 
+	padding := uint(0)
+	if opts.Pad && len(s.Versions) > 0 && s.Versions[0].Number > 1 {
+		padding = s.Versions[0].Number - 1
+	}
+
+	//What a failed write leaves behind depends on whether the wipe ran.
+	writeError := func(err error) error {
+		if opts.Clear {
+			return fmt.Errorf("could not write secret to path `%s', and any versions it had before were already destroyed: %w", dst, err)
+		}
+		return fmt.Errorf("could not write secret to path `%s': %w", dst, err)
+	}
+
 	if opts.Clear {
+		if err := v.checkCanReplace(dst, uint(len(s.Versions))+padding); err != nil {
+			return err
+		}
 		err := v.Client().DestroyAll(dst)
 		if err != nil {
 			return fmt.Errorf("could not wipe existing secret at path `%s': %w", dst, err)
@@ -606,15 +622,13 @@ func (s SecretEntry) Copy(v *Vault, dst string, opts TreeCopyOpts) error {
 
 	var toDelete, toDestroy []uint
 
-	if opts.Pad && len(s.Versions) > 0 {
-		for i := uint(1); i < s.Versions[0].Number; i++ {
-			setMeta, err := v.Client().Set(dst, map[string]string{"TO_DESTROY": "TO_DESTROY"}, nil)
-			if err != nil {
-				return fmt.Errorf("could not write secret to path `%s': %w", dst, err)
-			}
-
-			toDestroy = append(toDestroy, setMeta.Version)
+	for range padding {
+		setMeta, err := v.Client().Set(dst, map[string]string{"TO_DESTROY": "TO_DESTROY"}, nil)
+		if err != nil {
+			return writeError(err)
 		}
+
+		toDestroy = append(toDestroy, setMeta.Version)
 	}
 
 	for _, version := range s.Versions {
@@ -627,7 +641,7 @@ func (s SecretEntry) Copy(v *Vault, dst string, opts TreeCopyOpts) error {
 
 		setMeta, err := v.Client().Set(dst, toWrite, nil)
 		if err != nil {
-			return fmt.Errorf("could not write secret to path `%s': %w", dst, err)
+			return writeError(err)
 		}
 
 		switch version.State {

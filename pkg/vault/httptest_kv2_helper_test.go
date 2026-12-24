@@ -281,6 +281,13 @@ func (f *fakeVault) listUnderV2Locked(prefix string) []string {
 func (f *fakeVault) serveV2Data(w http.ResponseWriter, r *http.Request, path string) {
 	switch r.Method {
 	case http.MethodPut, http.MethodPost:
+		if left, ok := f.refusedWrites[path]; ok {
+			if left == 0 {
+				jsonErr(w, http.StatusForbidden, "permission denied")
+				return
+			}
+			f.refusedWrites[path] = left - 1
+		}
 		var body struct {
 			Data    map[string]string `json:"data"`
 			Options struct {

@@ -70,6 +70,14 @@ type fakeVault struct {
 	// its values. See forbidData.
 	forbiddenData map[string]bool
 
+	// capabilities answers sys/capabilities-self, keyed by the path asked
+	// about. While it is nil the endpoint answers 404. See setCapabilities.
+	capabilities map[string][]string
+
+	// refusedWrites counts, per v2 secret path, how many data writes are
+	// accepted before the rest return 403. See refuseWritesAfter.
+	refusedWrites map[string]int
+
 	// pki holds registered PKI mount names (for sys/mounts responses).
 	pki map[string]bool
 
@@ -506,6 +514,9 @@ func (f *fakeVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p == "/v1/sys/rekey/init",
 		p == "/v1/sys/rekey/update":
 		f.handleSys(w, r)
+
+	case p == "/v1/sys/capabilities-self" && r.Method == http.MethodPost:
+		f.handleCapabilitiesSelf(w, r)
 
 	default:
 		if e := f.endpointFor(strings.TrimPrefix(p, "/v1/")); e != nil {

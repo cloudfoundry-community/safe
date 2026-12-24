@@ -20,10 +20,30 @@ import (
 type quoter struct{}
 
 func (q quoter) Visit(n ast.Node) ast.Visitor {
-	if s, ok := n.(*ast.StringNode); ok && !strings.HasPrefix(s.Value, `"`) && needsQuote(s.Value) {
-		s.Token.Type = token.DoubleQuoteType
+	switch n := n.(type) {
+	case *ast.MappingValueNode:
+		if key, ok := n.Key.(*ast.StringNode); ok {
+			quoteIf(key, keyNeedsQuote)
+		}
+	case *ast.StringNode:
+		quoteIf(n, needsQuote)
 	}
 	return q
+}
+
+func quoteIf(s *ast.StringNode, unsafe func(string) bool) {
+	if !strings.HasPrefix(s.Value, `"`) && unsafe(s.Value) {
+		s.Token.Type = token.DoubleQuoteType
+	}
+}
+
+// keyNeedsQuote reports whether s must be double-quoted as the key of a
+// mapping, on top of what needsQuote says of any string. The printer writes a
+// key that spans lines as a literal block, which cannot be a key, and
+// goccy/go-yaml takes "<<" right before the colon for a merge key, even at the
+// end of a longer key.
+func keyNeedsQuote(s string) bool {
+	return strings.Contains(s, "\n") || strings.HasSuffix(s, "<<")
 }
 
 // reserved holds the scalars YAML 1.1 and 1.2 resolve to null or bool. The
@@ -36,10 +56,11 @@ var reserved = map[string]bool{
 
 // numeric matches anything a YAML 1.1 or 1.2 core-schema resolver reads as
 // an integer or float: binary, octal (both 0o17 and 017), hex, decimal with
-// underscores, sexagesimal (1:30), floats with or without an exponent, bare
+// underscores, sexagesimal (1:30 and 1:30.5), floats with or without an exponent, bare
 // exponents (1e3), and .inf and .nan in their three spellings.
 var numeric = regexp.MustCompile(`^[-+]?(` +
 	`0b[01_]+|0o?[0-7_]+|0x[0-9a-fA-F_]+|[0-9][0-9_]*(:[0-5]?[0-9])*` +
+	`|[0-9][0-9_]*(:[0-5]?[0-9])+\.[0-9_]*` +
 	`|([0-9][0-9_]*)?\.[0-9_]*([eE][-+]?[0-9]+)?` +
 	`|[0-9][0-9_]*[eE][-+]?[0-9]+` +
 	`|\.(inf|Inf|INF|nan|NaN|NAN)` +

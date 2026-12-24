@@ -1,3 +1,3 @@
 # Dependencies
 
-* `safe` now builds with Go 1.27.5, and we updated `github.com/hashicorp/cap` to v0.16.0 along with `golang.org/x/crypto`, `golang.org/x/net`, `golang.org/x/sys`, `golang.org/x/term`, and `golang.org/x/text`. This release doesn't change how any command behaves.
+* We updated `golang.org/x/crypto` to v0.62.0, which `safe` uses for its SSH proxy connections. When the SSH server doesn't support the post-quantum ML-KEM key exchange, `safe` now prefers the P-384 and P-521 curves over Curve25519 and P-256. It still offers all of the same key exchanges, so connections that work today will keep working. This release doesn't change any commands.

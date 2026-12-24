@@ -1549,10 +1549,11 @@ func sameSecretOrKey(src, dst string) bool {
 }
 
 // rerootedPath returns where a recursive move or copy from oldRoot to newRoot
-// puts the secret at the literal path entryPath. The roots and the result are
-// in the escaped syntax.
+// puts the secret at entryPath. All of them are literal paths. Either root may
+// be empty, which is the root of the whole Vault.
 func rerootedPath(entryPath, oldRoot, newRoot string) string {
-	return strings.Replace(EncodePath(entryPath, "", 0), oldRoot, newRoot, 1)
+	rest := strings.TrimPrefix(Canonicalize(entryPath), oldRoot)
+	return Canonicalize(newRoot + "/" + rest)
 }
 
 // MoveCopyTree will recursively copy all nodes from the root to the new location.
@@ -1579,11 +1580,8 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 	if rawOldRoot == rawNewRoot {
 		return fmt.Errorf("cannot recursively %s `%s' to `%s': they are the same path", verb, oldRoot, newRoot)
 	}
-	//The walk wants the literal Vault paths ParsePath returned. The prefix
-	// replace below works in the escaped syntax that entry paths encode to,
-	// and EscapePathSegment substitutes byte by byte, so escaping a path and
-	// escaping its root prefix agree: the replace stays exact. Re-encoding
-	// also normalizes the roots the way the walk does.
+	//The walk and the paths built from it use the literal Vault paths that
+	// ParsePath returned. Messages show the roots the way they would be typed.
 	oldRoot = EncodePath(rawOldRoot, "", 0)
 	newRoot = EncodePath(rawNewRoot, "", 0)
 
@@ -1630,21 +1628,21 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 		// the clobber comparison is built from entry paths on BOTH sides.
 		existing := map[string]bool{}
 		for _, entry := range newTree {
-			existing[EncodePath(entry.Path, "", 0)] = true
+			existing[entry.Path] = true
 		}
 		//The walk takes a root it can list but not look up for a plain folder,
 		// without counting it as skipped. That matters only when a secret is
 		// about to be written to the root itself.
-		if !existing[newRoot] && slices.ContainsFunc(tree, func(e SecretEntry) bool { return e.Path == rawOldRoot }) {
+		if !existing[rawNewRoot] && slices.ContainsFunc(tree, func(e SecretEntry) bool { return e.Path == rawOldRoot }) {
 			if _, err := v.Versions(rawNewRoot); err != nil && !IsNotFound(err) {
 				return fmt.Errorf("cannot %s without clobbering: `%s' could not be inspected: %w", verb, newRoot, err)
 			}
 		}
 		existingPaths := []string{}
 		for _, entry := range tree {
-			newPath := rerootedPath(entry.Path, oldRoot, newRoot)
+			newPath := rerootedPath(entry.Path, rawOldRoot, rawNewRoot)
 			if existing[newPath] {
-				existingPaths = append(existingPaths, newPath)
+				existingPaths = append(existingPaths, EncodePath(newPath, "", 0))
 			}
 		}
 		if len(existingPaths) > 0 {
@@ -1667,7 +1665,7 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 	}
 	copyOpts := TreeCopyOpts{Clear: opts.Deep, Pad: opts.Deep}
 	for _, entry := range tree {
-		dst, _, _ := ParsePath(rerootedPath(entry.Path, oldRoot, newRoot))
+		dst := rerootedPath(entry.Path, rawOldRoot, rawNewRoot)
 		if sources[dst] {
 			return fmt.Errorf("cannot recursively %s `%s' to `%s': `%s' would be written to `%s', which is itself one of the secrets to %s",
 				verb, oldRoot, newRoot, EncodePath(entry.Path, "", 0), EncodePath(dst, "", 0), verb)
@@ -1682,7 +1680,7 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 	// As in DeleteTree, the context bounds dispatch only: entry.Copy and
 	// the source deletes are contextless vaultkv requests.
 	err = parallel.EachLimit(context.Background(), tree, parallel.IOLimit(), func(_ context.Context, _ int, entry SecretEntry) error {
-		rawNewPath, _, _ := ParsePath(rerootedPath(entry.Path, oldRoot, newRoot))
+		rawNewPath := rerootedPath(entry.Path, rawOldRoot, rawNewRoot)
 		if err := entry.Copy(v, rawNewPath, copyOpts); err != nil {
 			return err
 		}

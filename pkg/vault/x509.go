@@ -125,14 +125,17 @@ func ResolveKeySpec(keyType string, bits int, curve string, existing crypto.Sign
 
 	switch algo {
 	case "rsa":
+		inherited := false
 		if bits == 0 {
 			if k, ok := existing.(*rsa.PrivateKey); ok {
-				bits = k.N.BitLen()
+				bits, inherited = k.N.BitLen(), true
 			} else {
 				bits = 4096
 			}
 		}
-		if bits != 1024 && bits != 2048 && bits != 4096 {
+		//The list is what may be asked for. An imported key can have a size
+		// that is not on it, and keeping that size is no request at all.
+		if bits != 1024 && bits != 2048 && bits != 4096 && !(inherited && bits >= 2048) {
 			return KeySpec{}, fmt.Errorf("RSA key strength must be one of 1024, 2048, or 4096; got %d", bits)
 		}
 		return KeySpec{Algorithm: "rsa", Bits: bits}, nil
@@ -320,6 +323,21 @@ func (x X509) KeyDescription() string {
 	return "unknown"
 }
 
+// nextKeyBlock decodes the first PEM block in data that could be a private
+// key, and returns what follows it. openssl writes the curve of an EC key as
+// an EC PARAMETERS block of its own beside the key; the key names its curve
+// too, so that block is passed over. The block is nil when nothing is left
+// to decode, which is how trailing whitespace reads.
+func nextKeyBlock(data []byte) (block *pem.Block, rest []byte) {
+	rest = data
+	for {
+		block, rest = pem.Decode(rest)
+		if block == nil || block.Type != "EC PARAMETERS" {
+			return block, rest
+		}
+	}
+}
+
 func (s Secret) X509(requireKey bool) (*X509, error) {
 	if !s.Has("certificate") {
 		return nil, fmt.Errorf("not a valid certificate (missing the `certificate` attribute)")
@@ -375,11 +393,11 @@ func (s Secret) X509(requireKey bool) (*X509, error) {
 	var key crypto.Signer
 	if requireKey {
 		v := s.Get("key")
-		block, rest = pem.Decode([]byte(v))
+		block, rest = nextKeyBlock([]byte(v))
 		if block == nil {
 			return nil, fmt.Errorf("not a valid certificate (failed to decode key PEM block)")
 		}
-		if len(rest) > 0 {
+		if another, _ := nextKeyBlock(rest); another != nil {
 			return nil, fmt.Errorf("contains multiple keys (what?)")
 		}
 

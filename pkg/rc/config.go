@@ -93,6 +93,10 @@ func svtoken() string {
 	return fmt.Sprintf("%s/.svtoken", userHomeDir())
 }
 
+func vaultToken() string {
+	return fmt.Sprintf("%s/.vault-token", userHomeDir())
+}
+
 func (legacy *oldConfig) convert() Config {
 	c := Config{
 		Version: 1,
@@ -237,10 +241,16 @@ func (c *Config) write() error {
 	}
 
 	if v == nil {
-		if err := os.Remove(svtoken()); err != nil && !os.IsNotExist(err) {
-			return err
+		// ~/.svtoken goes last: it is what says whose token is in
+		// ~/.vault-token.
+		var tokenErr error
+		if c.Options.ManageVaultToken {
+			tokenErr = removeWrittenVaultToken()
 		}
-		return nil
+		if err := os.Remove(svtoken()); err != nil && !os.IsNotExist(err) {
+			return errors.Join(tokenErr, err)
+		}
+		return tokenErr
 	}
 
 	// .vault-token before .svtoken, with both attempted and both reported:
@@ -248,9 +258,44 @@ func (c *Config) write() error {
 	// silently leaves the Vault CLI authenticated as whoever wrote it last.
 	var tokenErr error
 	if c.Options.ManageVaultToken {
-		tokenErr = writeFileAtomic(fmt.Sprintf("%s/.vault-token", userHomeDir()), []byte(v.Token), 0600)
+		tokenErr = writeFileAtomic(vaultToken(), []byte(v.Token), 0600)
 	}
 	return errors.Join(tokenErr, writeFileAtomic(svtoken(), svBytes, 0600))
+}
+
+// removeWrittenVaultToken removes ~/.vault-token if the token in it is the one
+// safe put there. Left behind, it would outlive its target, and Apply would
+// send it to whatever server VAULT_ADDR names next. The Vault CLI writes the
+// same file, though, and a token from there is not safe's to remove. The two
+// are told apart by ~/.svtoken, which safe writes along with ~/.vault-token
+// and nothing else writes; without a match, the file stays.
+func removeWrittenVaultToken() error {
+	b, err := os.ReadFile(svtoken())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var written struct {
+		Token string `yaml:"token"`
+	}
+	// A file that does not parse names no token, the same as an empty one.
+	if yamlenc.Unmarshal(b, &written) != nil || written.Token == "" {
+		return nil
+	}
+
+	held, err := os.ReadFile(vaultToken())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if strings.TrimSpace(string(held)) != written.Token {
+		return nil
+	}
+	return os.Remove(vaultToken())
 }
 
 // Returns the path of the file that the certificates were written into

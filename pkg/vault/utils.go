@@ -123,10 +123,9 @@ func PathHasVersion(path string) bool {
 }
 
 func Canonicalize(p string) string {
-	p = strings.TrimSuffix(p, "/")
-	p = strings.TrimPrefix(p, "/")
-
+	//Repeated slashes collapse first, or trimming one from each end of a path
+	// that has two there would leave the other.
 	p = canonicalizeSlashRe.ReplaceAllString(p, "/")
 
-	return p
+	return strings.Trim(p, "/")
 }

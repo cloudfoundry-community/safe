@@ -3,6 +3,9 @@ package vault
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/fips140"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log"
@@ -11,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -181,6 +185,7 @@ type SOCKS5SSHConfig struct {
 // returns an SSH client if it was successful and an error otherwise.
 func StartSSHTunnel(conf SOCKS5SSHConfig) (*ssh.Client, error) {
 	hostKeyCallback := ssh.InsecureIgnoreHostKey() // #nosec G106 - Default, will be overridden if SkipHostKeyValidation is false
+	var hostKeyAlgos []string
 	var err error
 
 	if !conf.SkipHostKeyValidation {
@@ -207,6 +212,11 @@ func StartSSHTunnel(conf SOCKS5SSHConfig) (*ssh.Client, error) {
 		if err != nil {
 			return nil, fmt.Errorf("error opening known_hosts file at `%s': %w", conf.KnownHostsFile, err)
 		}
+
+		hostKeyAlgos, err = hostKeyAlgorithms(conf.KnownHostsFile, conf.Host)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	privateKeySigner, err := ssh.ParsePrivateKey(conf.PrivateKey)
@@ -215,10 +225,11 @@ func StartSSHTunnel(conf SOCKS5SSHConfig) (*ssh.Client, error) {
 	}
 
 	sshConfig := &ssh.ClientConfig{
-		User:            conf.User,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(privateKeySigner)},
-		HostKeyCallback: hostKeyCallback,
-		Timeout:         30 * time.Second,
+		User:              conf.User,
+		Auth:              []ssh.AuthMethod{ssh.PublicKeys(privateKeySigner)},
+		HostKeyCallback:   hostKeyCallback,
+		HostKeyAlgorithms: hostKeyAlgos,
+		Timeout:           30 * time.Second,
 	}
 
 	return ssh.Dial("tcp", conf.Host, sshConfig)
@@ -290,6 +301,72 @@ func ensureKnownHostsFile(path string) error {
 	}
 
 	return nil
+}
+
+// hostKeyAlgorithms orders the host key algorithms to ask host for so that the
+// types of key known_hosts holds for it come first, as ssh does. A server has
+// one key of each type and presents whichever the client puts first, so asking
+// in a fixed order gets a key that is not on file from a host whose key is, and
+// that is indistinguishable from a host that is not the one it claims to be.
+//
+// The order is all that changes. A host that has dropped the key on file still
+// presents one of another type, and is refused for it rather than for having
+// nothing in common. Certificates stay ahead of everything, because an entry
+// for a certificate authority gives the type of the authority's key and not
+// of the host's. The list is nil, which leaves the defaults alone, for a host
+// that is not on file at all.
+func hostKeyAlgorithms(knownHostsFile, host string) ([]string, error) {
+	check, err := knownhosts.New(knownHostsFile)
+	if err != nil {
+		return nil, fmt.Errorf("could not handle known hosts file: %w", err)
+	}
+
+	//There is no asking the file what it holds for a host, only whether a key
+	// is right for it. A key made up on the spot never is, and the refusal
+	// lists the ones that would have been.
+	probe, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("could not generate a key to look up known hosts with: %w", err)
+	}
+	probeKey, err := ssh.NewPublicKey(probe)
+	if err != nil {
+		return nil, fmt.Errorf("could not generate a key to look up known hosts with: %w", err)
+	}
+	var keyErr *knownhosts.KeyError
+	if !errors.As(check(host, &net.TCPAddr{IP: net.IPv4zero}, probeKey), &keyErr) || len(keyErr.Want) == 0 {
+		return nil, nil
+	}
+
+	var known []string
+	for _, want := range keyErr.Want {
+		if want.Key.Type() == ssh.KeyAlgoRSA {
+			//One type of key, and three ways of signing with it.
+			known = append(known, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512)
+		}
+		known = append(known, want.Key.Type())
+	}
+
+	offered := ssh.SupportedAlgorithms().HostKeys
+	if !fips140.Enabled() {
+		//The client offers these by default too, for servers that have nothing
+		// better, except where SHA-1 is not to be had.
+		offered = append(offered, ssh.InsecureAlgorithms().HostKeys...)
+	}
+
+	var certs, first, rest []string
+	for _, algo := range offered {
+		if strings.Contains(algo, "-cert-") {
+			certs = append(certs, algo)
+		} else if !slices.Contains(known, algo) {
+			rest = append(rest, algo)
+		}
+	}
+	for _, algo := range known {
+		if slices.Contains(offered, algo) && !slices.Contains(first, algo) {
+			first = append(first, algo)
+		}
+	}
+	return slices.Concat(certs, first, rest), nil
 }
 
 func knownHostsPromptCallback(knownHostsFile string) (ssh.HostKeyCallback, error) {

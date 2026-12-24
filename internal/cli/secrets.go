@@ -232,19 +232,16 @@ func (c *CLI) cmdGet(command string, args ...string) error {
 	// Track errors, paths, keys, values
 	errs := make([]error, 0)
 	results := make(map[string]map[string]string, 0)
-	missingKeys := make(map[string][]string)
+	refused := false // whether anything failed for a reason other than not being there
 	for i, path := range args {
-		p, k, _ := vault.ParsePath(path)
+		p, _, _ := vault.ParsePath(path)
 		s, err := fetches[i].s, fetches[i].err
 
 		// Check if the desired path[:key] is found
 		if err != nil {
 			errs = append(errs, v.ExplainNotFound(path, err))
-			if k != "" {
-				if _, ok := missingKeys[p]; !ok {
-					missingKeys[p] = make([]string, 0)
-				}
-				missingKeys[p] = append(missingKeys[p], k)
+			if !vault.IsNotFound(err) {
+				refused = true
 			}
 			continue
 		}
@@ -257,7 +254,8 @@ func (c *CLI) cmdGet(command string, args ...string) error {
 		}
 	}
 
-	// Handle any errors encountered.  Warn for key request, return error otherwise
+	// Handle any errors encountered.  Warn about what is missing from a key
+	// request, return error otherwise
 	var err error
 	numErrs := len(errs)
 	if numErrs == 1 {
@@ -270,7 +268,7 @@ func (c *CLI) cmdGet(command string, args ...string) error {
 		err = errors.New(errStr)
 	}
 	if numErrs > 0 {
-		if opt.Get.KeysOnly {
+		if opt.Get.KeysOnly && !refused {
 			_, _ = fmt.Fprintf(os.Stderr, "@y{WARNING:} %s\n", err)
 		} else {
 			return err

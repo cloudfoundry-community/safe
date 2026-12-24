@@ -888,10 +888,11 @@ path:key will be output in string format.  To force the use of the fully qualifi
 {path: {key: value}} output in YAML format, use --yaml option.
 
 If a single path is specified along with --keys, the list of keys for that given
-path will be returned.  If that path does not contain any secrets (ie its not a
-leaf node or does not exist), it will output nothing, but will not error.  If a
-specific key is specified, it will output only that key if it exists, otherwise
-nothing. You can specify --yaml to force YAML output.
+path will be returned.  If that path does not contain a secret (ie its not a
+leaf node or does not exist), it is an error.  If a specific key is specified,
+it will output only that key, and it is an error if the secret does not have it.
+You can specify --yaml to force YAML output, which treats what is missing the
+way it does for more than one path.
 
 If you specify more than one path, output is forced to be YAML, with the primary
 hash key being the requested path (not including the key if provided).  If --keys
@@ -902,8 +903,9 @@ will be output.
 
 If an invalid key or path is requested, an error will be output and nothing else
 unless the --keys option is specified.  In that case, the error will be displayed
-as a warning, but the output will be provided with an empty array for missing
-paths/keys.
+as a warning, but the output will be provided with an empty array for a path
+where nothing was found.  Any other failure, such as a path you do not have
+permission to read, is still an error.
 `,
 		Type: NonDestructiveCommand,
 	}, c.cmdGet)

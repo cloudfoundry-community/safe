@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -228,6 +229,9 @@ func StartSSHTunnel(conf SOCKS5SSHConfig) (*ssh.Client, error) {
 func StartSOCKS5Server(dialFn func(string, string) (net.Conn, error)) (addr string, closer func() error, err error) {
 	socks5Server, err := socks5.New(&socks5.Config{
 		Dial: noopDialContext(dialFn),
+		//The library logs to standard output when it is given nowhere else,
+		// in among whatever a script is reading from safe.
+		Logger: log.New(os.Stderr, "", log.LstdFlags),
 	})
 	if err != nil {
 		return "", nil, fmt.Errorf("error starting local SOCKS5 server: %w", err)

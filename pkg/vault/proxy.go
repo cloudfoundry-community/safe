@@ -402,46 +402,59 @@ Are you sure you want to continue connecting (yes/no)? `, hostname, remote.Strin
 }
 
 func writeKnownHosts(knownHostsFile, hostname string, key ssh.PublicKey) error {
-	normalizedHostname := knownhosts.Normalize(hostname)
 	f, err := os.OpenFile(knownHostsFile, os.O_APPEND|os.O_RDWR, 0600) // #nosec G304,G703 -- known_hosts path from user-controlled SAFE_KNOWN_HOSTS_FILE env var
 	if err != nil {
 		return fmt.Errorf("could not open `%s' for reading: %w", knownHostsFile, err)
 	}
 
+	err = appendKnownHost(f, hostname, key)
+	//A write can be accepted and still fail to land, which is only heard of
+	// here. An error from the write itself is the one worth reporting.
+	if cerr := f.Close(); err == nil && cerr != nil {
+		err = fmt.Errorf("Error when closing `%s': %w", knownHostsFile, cerr)
+	}
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(os.Stderr, "Warning: Permanently added '%s' (%s) to the list of known hosts.\n", hostname, key.Type())
+	return nil
+}
+
+// appendKnownHost adds a line for the host's key to the end of f, on a line
+// of its own whether or not the last one there was ended.
+func appendKnownHost(f *os.File, hostname string, key ssh.PublicKey) error {
 	fileInfo, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("could not retrieve info for file `%s': %w", knownHostsFile, err)
+		return fmt.Errorf("could not retrieve info for file `%s': %w", f.Name(), err)
 	}
 
 	if fileInfo.Size() != 0 {
 		//Let's make sure we're writing to a new line...
 		_, err := f.Seek(-1, 2)
 		if err != nil {
-			return fmt.Errorf("Error when seeking to end of `%s': %w", knownHostsFile, err)
+			return fmt.Errorf("Error when seeking to end of `%s': %w", f.Name(), err)
 		}
 
 		lastByte := make([]byte, 1)
 		_, err = f.Read(lastByte)
 		if err != nil {
-			return fmt.Errorf("Error when reading from `%s': %w", knownHostsFile, err)
+			return fmt.Errorf("Error when reading from `%s': %w", f.Name(), err)
 		}
 
 		if !bytes.Equal(lastByte, []byte("\n")) {
 			//Need to append a newline
 			_, err = f.Write([]byte("\n"))
 			if err != nil {
-				return fmt.Errorf("Error when writing to `%s': %w", knownHostsFile, err)
+				return fmt.Errorf("Error when writing to `%s': %w", f.Name(), err)
 			}
 		}
 	}
 
-	newKnownHostsLine := knownhosts.Line([]string{normalizedHostname}, key)
-	_, err = f.WriteString(newKnownHostsLine + "\n")
-	if err != nil {
-		return fmt.Errorf("Error when writing to `%s': %w", knownHostsFile, err)
+	newKnownHostsLine := knownhosts.Line([]string{knownhosts.Normalize(hostname)}, key)
+	if _, err = f.WriteString(newKnownHostsLine + "\n"); err != nil {
+		return fmt.Errorf("Error when writing to `%s': %w", f.Name(), err)
 	}
-
-	fmt.Fprintf(os.Stderr, "Warning: Permanently added '%s' (%s) to the list of known hosts.\n", hostname, key.Type())
 	return nil
 }
 

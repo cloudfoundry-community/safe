@@ -77,7 +77,7 @@ func connectCacheKey() string {
 	}
 	if ca := os.Getenv("VAULT_CACERT"); ca != "" {
 		sum := ""
-		if b, err := os.ReadFile(ca); err == nil { // #nosec G703 -- standard Vault env var
+		if b, err := os.ReadFile(ca); err == nil { // #nosec G304 G703 -- VAULT_CACERT names the user's own CA file, and only its hash is used
 			h := sha256.Sum256(b)
 			sum = hex.EncodeToString(h[:])
 		}

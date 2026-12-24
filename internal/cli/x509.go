@@ -233,16 +233,31 @@ func checkAuthority(ca *vault.X509, path string) error {
 	return nil
 }
 
+// saveOver puts x into s, the secret read from where x is kept, and leaves
+// whatever else s holds as it was.
+func saveOver(s *vault.Secret, x *vault.X509) error {
+	out, err := x.Secret(false)
+	if err != nil {
+		return err
+	}
+	for _, key := range out.Keys() {
+		if err := s.Set(key, out.Get(key), false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // signCertsUnderCA reserves one serial per certificate from the CA's
-// counter, signs each certificate, and produces the CA's replacement
-// secret — the counter advanced past the whole batch, the revocation list
-// re-signed exactly once. ca must be freshly parsed from the CA's stored
+// counter, signs each certificate, and saves the CA over s, the secret it was
+// parsed from — the counter advanced past the whole batch, the revocation
+// list re-signed exactly once. ca must be freshly parsed from the CA's stored
 // secret every time this runs: producing the secret advances the CRL
 // number through the shared CRL pointer, so a reused X509 would publish a
 // double-bumped number. The certificates' keys were generated before this
 // ran and stay outside it, so re-running against a freshly re-read CA
 // re-signs the same keys with freshly drawn serials.
-func signCertsUnderCA(ca *vault.X509, certs []*vault.X509, ttl time.Duration, skipIfExists bool) (*vault.Secret, error) {
+func signCertsUnderCA(s *vault.Secret, ca *vault.X509, certs []*vault.X509, ttl time.Duration) error {
 	//An authority that has no counter yet hands out random serials, exactly
 	// as Sign does for it; the nil entries below ask SignWithSerial for
 	// that draw. Producing its secret starts a counter for the next batch.
@@ -252,10 +267,10 @@ func signCertsUnderCA(ca *vault.X509, certs []*vault.X509, ttl time.Duration, sk
 	}
 	for i, cert := range certs {
 		if err := ca.SignWithSerial(cert, ttl, serials[i]); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return ca.Secret(skipIfExists)
+	return saveOver(s, ca)
 }
 
 func (c *CLI) cmdX509Issue(command string, args ...string) error {
@@ -522,15 +537,14 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 			if err != nil {
 				return nil, false, err
 			}
-			caSecret, err := signCertsUnderCA(ca, certs, ttl, opt.SkipIfExists)
-			if err != nil {
+			if err := signCertsUnderCA(s, ca, certs, ttl); err != nil {
 				return nil, false, err
 			}
 			//The CA write -- Update's own -- lands before any certificate
 			// write: a crash between the two burns reserved serials, which
 			// is harmless, rather than leaving certificates the persisted
 			// counter does not account for.
-			return caSecret, true, nil
+			return s, true, nil
 		})
 		if err != nil {
 			return err
@@ -751,18 +765,26 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 			if err := fresh.Sign(cert, ttl); err != nil {
 				return nil, false, err
 			}
-			out, err := fresh.Secret(false)
-			if err != nil {
+			if err := saveOver(s, fresh); err != nil {
 				return nil, false, err
 			}
-			return out, true, nil
+			return s, true, nil
 		})
 		if err != nil {
 			return err
 		}
 	}
 
-	err = cert.SaveTo(v, args[0], false)
+	_, err = v.Update(args[0], func(s *vault.Secret, exists bool) (*vault.Secret, bool, error) {
+		if !exists {
+			p, _, _ := vault.ParsePath(args[0])
+			return nil, false, vault.NewSecretNotFoundError(p)
+		}
+		if err := saveOver(s, cert); err != nil {
+			return nil, false, err
+		}
+		return s, true, nil
+	})
 	if err != nil {
 		return err
 	}
@@ -924,18 +946,26 @@ func (c *CLI) cmdX509Renew(command string, args ...string) error {
 			if err := fresh.Sign(cert, ttl); err != nil {
 				return nil, false, err
 			}
-			out, err := fresh.Secret(false)
-			if err != nil {
+			if err := saveOver(s, fresh); err != nil {
 				return nil, false, err
 			}
-			return out, true, nil
+			return s, true, nil
 		})
 		if err != nil {
 			return err
 		}
 	}
 
-	err = cert.SaveTo(v, args[0], false)
+	_, err = v.Update(args[0], func(s *vault.Secret, exists bool) (*vault.Secret, bool, error) {
+		if !exists {
+			p, _, _ := vault.ParsePath(args[0])
+			return nil, false, vault.NewSecretNotFoundError(p)
+		}
+		if err := saveOver(s, cert); err != nil {
+			return nil, false, err
+		}
+		return s, true, nil
+	})
 	if err != nil {
 		return err
 	}
@@ -1078,11 +1108,10 @@ func (c *CLI) cmdX509Revoke(command string, args ...string) error {
 
 		/* revoke the Certificate */
 		ca.Revoke(cert)
-		out, err := ca.Secret(false) // SkipIfExists doesnt make sense in the context of revoke
-		if err != nil {
+		if err := saveOver(cs, ca); err != nil {
 			return nil, false, err
 		}
-		return out, true, nil
+		return cs, true, nil
 	})
 	return err
 }
@@ -1409,11 +1438,10 @@ func (c *CLI) cmdX509Crl(command string, args ...string) error {
 		}
 
 		/* simply re-saving the CA X509 object regens the CRL */
-		out, err := ca.Secret(false) // SkipIfExists doesn't make sense in the context of crl regeneration
-		if err != nil {
+		if err := saveOver(s, ca); err != nil {
 			return nil, false, err
 		}
-		return out, true, nil
+		return s, true, nil
 	})
 	return err
 }

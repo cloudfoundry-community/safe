@@ -528,10 +528,16 @@ func (v *Vault) Write(path string, s *Secret) error {
 
 	_, err := v.client.Set(path, s.writeData(), nil)
 	if vaultkv.IsNotFound(err) {
-		err = NewSecretNotFoundError(path)
+		err = noMountError(path)
 	}
 
 	return err
+}
+
+// noMountError explains a write that Vault answered with a 404. A write creates
+// whatever secret is missing, so what is missing is the mount.
+func noMountError(path string) error {
+	return fmt.Errorf("could not write to `%s': no KV mount handles that path", path)
 }
 
 // casAttempts is how many read-apply-write rounds Update makes against
@@ -606,7 +612,7 @@ func (v *Vault) writeCAS(path string, s *Secret, cas *uint) (uint, error) {
 
 	meta, err := v.client.Set(path, s.writeData(), &vaultkv.KVSetOpts{CAS: cas})
 	if vaultkv.IsNotFound(err) {
-		err = NewSecretNotFoundError(path)
+		err = noMountError(path)
 	}
 	if err != nil {
 		return 0, err

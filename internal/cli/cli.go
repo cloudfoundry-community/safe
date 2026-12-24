@@ -343,9 +343,11 @@ type Options struct {
 		All     bool `cli:"-a, --all"`
 		Deleted bool `cli:"-d, --deleted"`
 		Typed   bool `cli:"--typed"`
-		//These do nothing but are kept for backwards-compat
+		//Shallow leaves the number of a secret's oldest version out of a
+		// versioned export, so an import numbers its versions from 1.
+		Shallow bool `cli:"-s, --shallow"`
+		//This does nothing but is kept for backwards-compat
 		OnlyAlive bool `cli:"-o, --only-alive"`
-		Shallow   bool `cli:"-s, --shallow"`
 	} `cli:"export"`
 
 	Import struct {
@@ -757,7 +759,7 @@ Flags:
               familiar with the API, this is the part that comes after v1/auth.
               Defaults to the name of auth type (e.g. "userpass"), which is
               the default when creating auth backends with the Vault CLI.
-  -j, --json  For auth status, returns the information as a JSON object.
+  --json      For auth status, returns the information as a JSON object.
 `,
 		Type: AdministrativeCommand,
 	}, c.cmdAuth)
@@ -832,7 +834,8 @@ the '@' notation:
     safe set secret/path key@path/to/file
 
 This causes safe to read the file 'path/to/file', relative to the current
-working directory, and insert the contents into the Vault.
+working directory, and insert the contents into the Vault.  The contents have to
+be UTF-8 text.  Encode anything else first, for example with base64.
 `,
 	}, c.cmdSet)
 
@@ -935,39 +938,43 @@ permission to read, is still an error.
 
 	r.Dispatch("tree", &Help{
 		Summary: "Print a tree listing of one or more paths",
-		Usage:   "safe tree [-d|-q|--keys] [PATH ...]",
+		Usage:   "safe tree [-d|--exact|--keys] [PATH ...]",
 		Type:    NonDestructiveCommand,
 		Description: `
 Walks the hierarchy of secrets stored underneath a given path, listing all
 reachable name/value pairs and displaying them in a tree format.  If '-d' is
 given, only the containing folders will be printed; this more concise output
-can be useful when you're trying to get your bearings. If '-q' is given, safe
-will not look up the versions of each secret on a kv v2 mount to see whether
-the newest one has been marked as deleted. This may cause secrets which would
-404 in an attempt to read them to appear in the tree, but is often considerably
-quicker for larger vaults. This flag does nothing for kv v1 mounts. With
-'--keys' the lookup is made anyway, since the keys are reached through it, so
-'-q' then changes which secrets are listed without saving any work. If '--keys'
-is given, the keys within each secret will be displayed inline with the secret
-name in the format:
-<secret-name>: key1, key2, key3
+can be useful when you're trying to get your bearings.
+
+By default, safe does not check whether the newest version of each secret on a
+kv v2 mount has been deleted or destroyed. Secrets which would 404 in an attempt
+to read them may therefore appear in the tree, but the listing is often
+considerably quicker for larger vaults. If '--exact' is given, safe makes the
+check and leaves those secrets out. '-q' is still accepted, and names the
+default. Neither flag does anything for kv v1 mounts.
+
+If '--keys' is given, the keys within each secret will be drawn below it, each
+on a line of its own as :key.
 `,
 	}, c.cmdTree)
 
 	r.Dispatch("paths", &Help{
 		Summary: "Print all of the known paths, one per line",
-		Usage:   "safe paths [-q|--keys] PATH [PATH ...]",
+		Usage:   "safe paths [--exact|--keys] PATH [PATH ...]",
 		Type:    NonDestructiveCommand,
 		Description: `
 Walks the hierarchy of secrets stored underneath a given path, listing all
-reachable name/value pairs and displaying them in a list. If '-q' is given,
-safe will not look up the versions of each secret on a kv v2 mount to see
-whether the newest one has been marked as deleted. This may cause secrets which
-would 404 in an attempt to read them to appear in the listing, but is often
-considerably quicker for larger vaults. This flag does nothing for kv v1
-mounts. With '--keys' the lookup is made anyway, since the keys are reached
-through it, so '-q' then changes which secrets are listed without saving any
-work.
+reachable name/value pairs and displaying them in a list.
+
+By default, safe does not check whether the newest version of each secret on a
+kv v2 mount has been deleted or destroyed. Secrets which would 404 in an attempt
+to read them may therefore appear in the listing, but it is often considerably
+quicker for larger vaults. If '--exact' is given, safe makes the check and
+leaves those secrets out. '-q' is still accepted, and names the default. Neither
+flag does anything for kv v1 mounts.
+
+If '--keys' is given, a line is printed for each key, as path:key, rather than
+for each secret.
 `}, c.cmdPaths)
 
 	r.Dispatch("values", &Help{
@@ -1079,10 +1086,16 @@ redeleting them.
 		Description: `
 Normally, the export will get only the latest version of each secret, and encode it in a format that is backwards-
 compatible with pre-1.0.0 versions of safe (and newer versions).
--a (--all) will encode all versions of each secret. This will cause the export to use the V2 format, which is
-incompatible with versions of safe prior to v1.0.0
+-a (--all) will encode all versions of each secret.
 -d (--deleted) will cause safe to undelete, read, and then redelete deleted secrets in order to encode them in the
-backup. Without this, deleted versions will be ignored.
+backup. Without this, a deleted version is recorded as destroyed, and a secret whose latest version is deleted is left
+out.
+
+The export uses the V2 format when some secret in it has more than one version, or has one that is deleted or
+destroyed. V2 is incompatible with versions of safe prior to v1.0.0
+
+If something under a path cannot be read for lack of permission, safe still prints the export of the rest, and then
+reports how much is missing and exits 1.
 
 --typed writes the V3 format, always, even when every value is a string. V3 keeps versions the way V2 does and carries
 each value as its JSON, so that import writes back an object, list, number, boolean, or null (which the vault CLI and
@@ -1102,7 +1115,10 @@ are written back with their JSON types.
 -I (--ignore-destroyed) will keep destroyed versions from being replicated in the import by
 inserting garbage data and then destroying it (which is originally done to preserve version numbering).
 -i (--ignore-deleted) will ignore deleted versions from being written during the import.
--s (--shallow) will write only the latest version for each secret.
+-s (--shallow) will write only the latest version for each secret, of those that -I and -i do not ignore.
+
+A secret that has no keys in a V1 file, or no version left to write from a V2 or V3 file, is skipped with a warning,
+and whatever is at its path is left alone.
 `}, c.cmdImport)
 
 	r.Dispatch("move", &Help{
@@ -1124,8 +1140,8 @@ safe copy where the source is to stay as it is.
 		Usage:   "safe copy [-rfd] OLD-PATH NEW-PATH",
 		Type:    DestructiveCommand,
 		Description: `
-Specifying the --deep (-d) flag will cause all living versions to be grabbed from the source
-and overwrite all versions of the secret at the destination.
+Specifying the --deep (-d) flag will cause all versions, including the deleted ones, to be
+grabbed from the source and overwrite all versions of the secret at the destination.
 `}, c.cmdCopy)
 
 	r.Dispatch("gen", &Help{
@@ -1212,7 +1228,7 @@ since generating one takes a while.
 
 	r.Dispatch("prompt", &Help{
 		Summary: "Print a prompt (useful for scripting safe command sets)",
-		Usage:   "safe echo Your Message Here:",
+		Usage:   "safe prompt Your Message Here:",
 		Type:    NonDestructiveCommand,
 	}, c.cmdPrompt)
 
@@ -1424,9 +1440,10 @@ The following options are recognized:
   -e, --expired       Check that the certificate is either not yet valid,
                       or is no longer valid.
 
-  -n, --for N         Check a name / IP / email address against the CN
-                      and subject alternate names (of the correct type),
+  -n, --for N         Check a name / IP / email address against the
+                      subject alternate names (of the correct type),
                       to see if the certificate was issued for this name.
+                      The CN is not considered.
                       This can be specified multiple times, in which case
                       all checks must pass for safe to exit zero.
 
@@ -1517,11 +1534,16 @@ The following options are recognized:
                       only key usage.
 
   -l, --sig-algorithm The algorithm that the certificate will be signed
-                      with. Valid values are md5-rsa, sha1-rsa, sha256-rsa
-                      sha384-rsa, sha512-rsa, sha256-rsapss, sha384-rsapss,
-                      sha512-rsapss, dsa-sha1, dsa-sha256, ecdsa-sha1,
-                      ecdsa-sha256, ecdsa-sha384, and ecdsa-sha512. Defaults
-                      to sha512-rsa.
+                      with. It has to suit the signing key, which is
+                      the CA's, or the certificate's own if it is
+                      self-signed. Valid values are sha1-rsa,
+                      sha256-rsa, sha384-rsa, sha512-rsa, sha256-rsapss,
+                      sha384-rsapss, and sha512-rsapss for an RSA key,
+                      ecdsa-sha1, ecdsa-sha256, ecdsa-sha384, and
+                      ecdsa-sha512 for an ECDSA key, and ed25519 for an
+                      Ed25519 key. Defaults to sha512-rsa for an RSA
+                      key, to the ECDSA algorithm that matches the curve
+                      for an ECDSA key, and to ed25519 for an Ed25519 key.
 `,
 	}, c.cmdX509Issue)
 
@@ -1604,11 +1626,16 @@ The following options are recognized:
 											only key usage.
 
   -l, --sig-algorithm The algorithm that the certificate will be signed
-                      with. Valid values are md5-rsa, sha1-rsa, sha256-rsa
-                      sha384-rsa, sha512-rsa, sha256-rsapss, sha384-rsapss,
-                      sha512-rsapss, dsa-sha1, dsa-sha256, ecdsa-sha1,
-                      ecdsa-sha256, ecdsa-sha384, and ecdsa-sha512. Defaults
-                      to sha512-rsa.
+                      with. It has to suit the signing key, which is
+                      the CA's, or the certificate's own if it is
+                      self-signed. Valid values are sha1-rsa,
+                      sha256-rsa, sha384-rsa, sha512-rsa, sha256-rsapss,
+                      sha384-rsapss, and sha512-rsapss for an RSA key,
+                      ecdsa-sha1, ecdsa-sha256, ecdsa-sha384, and
+                      ecdsa-sha512 for an ECDSA key, and ed25519 for an
+                      Ed25519 key. Defaults to sha512-rsa for an RSA
+                      key, to the ECDSA algorithm that matches the curve
+                      for an ECDSA key, and to ed25519 for an Ed25519 key.
 `,
 	}, c.cmdX509Reissue)
 
@@ -1670,11 +1697,16 @@ The following options are recognized:
 											only key usage.
 
   -l, --sig-algorithm The algorithm that the certificate will be signed
-                      with. Valid values are md5-rsa, sha1-rsa, sha256-rsa
-                      sha384-rsa, sha512-rsa, sha256-rsapss, sha384-rsapss,
-                      sha512-rsapss, dsa-sha1, dsa-sha256, ecdsa-sha1,
-                      ecdsa-sha256, ecdsa-sha384, and ecdsa-sha512. Defaults
-                      to sha512-rsa.
+                      with. It has to suit the signing key, which is
+                      the CA's, or the certificate's own if it is
+                      self-signed. Valid values are sha1-rsa,
+                      sha256-rsa, sha384-rsa, sha512-rsa, sha256-rsapss,
+                      sha384-rsapss, and sha512-rsapss for an RSA key,
+                      ecdsa-sha1, ecdsa-sha256, ecdsa-sha384, and
+                      ecdsa-sha512 for an ECDSA key, and ed25519 for an
+                      Ed25519 key. Defaults to sha512-rsa for an RSA
+                      key, to the ECDSA algorithm that matches the curve
+                      for an ECDSA key, and to ed25519 for an Ed25519 key.
 `,
 	}, c.cmdX509Renew)
 
@@ -1732,7 +1764,7 @@ shown; the command exits non-zero if any path could not be shown.
 		Type:    DestructiveCommand,
 		Description: `
 Each X.509 Certificate Authority (especially those generated by
-'safe issue --ca') carries with a list of certificates it has revoked,
+'safe x509 issue --ca') carries with a list of certificates it has revoked,
 by certificate serial number.  This command lets you manage that CRL.
 
 Each CRL safe publishes is numbered above the one before it, as

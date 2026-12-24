@@ -425,6 +425,9 @@ Example:
 safe set secret/root ssl_key@/path/to/ssl_key_file
 ```
 
+The contents have to be UTF-8 text.  Encode anything else first, for
+example with `base64`.
+
 ### get path \[path ...\]
 
 Retrieve and print the values of one or more paths, to standard
@@ -432,23 +435,32 @@ output.  This is most useful for piping credentials through
 `keybase` or `pgp` for encrypting and sending to others.
 
 ```
-safe get secret/root secret/whatever secret/key
+safe get secret/root
 --- # secret/root
-username: root
 password: it's a secret
+username: root
+```
 
---- # secret/whatever
-whatever: is clever
+Several paths are printed as one YAML document, with the path of each
+secret as a key:
 
---- # secret/key
-private: |
-   -----BEGIN RSA PRIVATE KEY-----
-   ...
-   -----END RSA PRIVATE KEY-----
-public: |
-  -----BEGIN RSA PUBLIC KEY-----
-  ...
-  -----END RSA PRIVATE KEY-----
+```
+safe get secret/root secret/whatever secret/key
+---
+secret/key:
+  private: |
+    -----BEGIN RSA PRIVATE KEY-----
+    ...
+    -----END RSA PRIVATE KEY-----
+  public: |
+    -----BEGIN RSA PUBLIC KEY-----
+    ...
+    -----END RSA PUBLIC KEY-----
+secret/root:
+  password: it's a secret
+  username: root
+secret/whatever:
+  whatever: is clever
 ```
 
 ### ls \[-1|-q\] \[path ...\]
@@ -482,8 +494,8 @@ Provide a tree hierarchy listing of all reachable keys in the
 Vault.
 
 `-d` draws only the folders, which is a quicker way to get your
-bearings in an unfamiliar Vault.  `--keys` names the keys inside each
-secret beside it.
+bearings in an unfamiliar Vault.  `--keys` draws the keys inside each
+secret below it, as `:key`.
 
 Unlike `ls`, `tree` does not check liveness by default: a secret whose
 newest version has been deleted or destroyed is still listed.  The

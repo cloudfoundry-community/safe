@@ -131,11 +131,30 @@ func Read() (Config, error) {
 		return Config{}, fmt.Errorf("could not parse config: %s", yamlenc.ErrorMessage(err))
 	}
 	if c.Version == 0 {
-		var legacy oldConfig
-		if err = yamlenc.Unmarshal(b, &legacy); err != nil {
-			return Config{}, fmt.Errorf("could not parse legacy config: %s", yamlenc.ErrorMessage(err))
+		// The old format had no version, but a file that lost the line in a
+		// hand edit has none either. The vaults key tells them apart, and
+		// converting a file that has it would drop every target in it.
+		var keys map[string]any
+		if err = yamlenc.Unmarshal(b, &keys); err != nil {
+			return Config{}, fmt.Errorf("could not parse config: %s", yamlenc.ErrorMessage(err))
 		}
-		c = legacy.convert()
+		if _, modern := keys["vaults"]; modern {
+			c.Version = 1
+		} else {
+			var legacy oldConfig
+			if err = yamlenc.Unmarshal(b, &legacy); err != nil {
+				return Config{}, fmt.Errorf("could not parse legacy config: %s", yamlenc.ErrorMessage(err))
+			}
+			c = legacy.convert()
+		}
+	}
+
+	// A target with nothing under it decodes to nil. It has no address to
+	// offer, and every caller takes the entries it finds to be there.
+	for name, v := range c.Vaults {
+		if v == nil {
+			delete(c.Vaults, name)
+		}
 	}
 
 	return c, nil

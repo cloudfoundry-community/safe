@@ -9,30 +9,31 @@ import (
 	"golang.org/x/term"
 )
 
-// localTeardownMu guards localTeardownFn, the hook a running `safe local`
-// installs so SIGTERM/SIGQUIT/SIGHUP reach its own cleanup -- killing the
-// child engine, removing its temp config, and restoring the previous target
-// -- instead of Signals()'s bare terminal-restore-and-exit. Only one command
-// runs at a time in this process, so a single package-level slot is enough.
+// signalTeardownMu guards signalTeardownFn, the hook a running command
+// installs when a signal must not end it bare. `safe local` uses it so that
+// SIGTERM/SIGQUIT/SIGHUP reach its own cleanup -- killing the child engine,
+// removing its temp config, and restoring the previous target -- and `safe
+// rekey` uses it to cancel the rekey on the server. Only one command runs at
+// a time in this process, so a single package-level slot is enough.
 var (
-	localTeardownMu sync.Mutex
-	localTeardownFn func(os.Signal)
+	signalTeardownMu sync.Mutex
+	signalTeardownFn func(os.Signal)
 )
 
-// setLocalTeardown installs fn as the signal-driven teardown for a running
-// `safe local`. Pass nil to clear it once the command is done -- after that
-// point there is nothing left for a signal to tear down, and Signals() must
-// go back to exiting bare for every other command.
-func setLocalTeardown(fn func(os.Signal)) {
-	localTeardownMu.Lock()
-	defer localTeardownMu.Unlock()
-	localTeardownFn = fn
+// setSignalTeardown installs fn as the signal-driven teardown for the running
+// command. Pass nil to clear it once the command is done -- after that point
+// there is nothing left for a signal to tear down, and Signals() must go back
+// to exiting bare for every other command.
+func setSignalTeardown(fn func(os.Signal)) {
+	signalTeardownMu.Lock()
+	defer signalTeardownMu.Unlock()
+	signalTeardownFn = fn
 }
 
-func localTeardown() func(os.Signal) {
-	localTeardownMu.Lock()
-	defer localTeardownMu.Unlock()
-	return localTeardownFn
+func signalTeardown() func(os.Signal) {
+	signalTeardownMu.Lock()
+	defer signalTeardownMu.Unlock()
+	return signalTeardownFn
 }
 
 // Signals takes over the signals that end safe. The handlers are in place when
@@ -63,13 +64,12 @@ func waitForSignals(s <-chan os.Signal, prev *term.State) {
 		// temp config, and registered target need cleaning up in a way this
 		// generic handler knows nothing about. SIGINT never reaches here for
 		// it (ignored deliberately, see cmdLocal), so this only fires for
-		// SIGTERM/SIGQUIT/SIGHUP while one is active.
-		if fn := localTeardown(); fn != nil {
+		// SIGTERM/SIGQUIT/SIGHUP while one is active. Its hook ends the
+		// process itself, the same way die() already does for every other
+		// `safe local` failure path. The hook of `safe rekey` returns, and
+		// leaves the terminal and the exit to the lines below.
+		if fn := signalTeardown(); fn != nil {
 			fn(sig)
-			// fn is contracted to end the process itself, the same way
-			// die() already does for every other `safe local` failure path.
-			// Falling through to the bare exit below is the safety net for
-			// a hook that does not, not the expected route.
 		}
 		if prev != nil {
 			_ = term.Restore(int(os.Stdin.Fd()), prev)

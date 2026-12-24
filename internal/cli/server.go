@@ -485,8 +485,8 @@ func (c *CLI) cmdLocal(command string, args ...string) error {
 	// ignored above: a terminal delivers it to the whole foreground process
 	// group, so the child sees it too and its own exit drives the normal
 	// shutdown path below.
-	setLocalTeardown(func(os.Signal) { die(nil) })
-	defer setLocalTeardown(nil)
+	setSignalTeardown(func(os.Signal) { die(nil) })
+	defer setSignalTeardown(nil)
 
 	// rc.Read(), not rc.Apply(""): cmdLocal only needs the parsed config, not
 	// Apply's environment side effects. Apply, when the current target
@@ -1251,7 +1251,13 @@ func (c *CLI) cmdRekey(command string, args ...string) error {
 	}
 
 	v := connect(true)
-	keys, err := v.ReKey(unsealKeys, opt.Rekey.Threshold, gpgKeys)
+	keys, err := v.ReKeyWithInterrupt(unsealKeys, opt.Rekey.Threshold, gpgKeys, func(cancel func()) {
+		if cancel == nil {
+			setSignalTeardown(nil)
+			return
+		}
+		setSignalTeardown(func(os.Signal) { cancel() })
+	})
 	if err != nil {
 		return err
 	}

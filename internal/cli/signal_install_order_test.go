@@ -16,7 +16,7 @@ import (
 // the terminal left as it was.
 func TestSignalsReturnsWithItsHandlersInPlace(t *testing.T) {
 	caught := make(chan os.Signal, 1)
-	setLocalTeardown(func(sig os.Signal) {
+	setSignalTeardown(func(sig os.Signal) {
 		caught <- sig
 		//The real hook ends the process here. This one ends the goroutine, so
 		// that the exit after it is not reached.
@@ -24,7 +24,7 @@ func TestSignalsReturnsWithItsHandlersInPlace(t *testing.T) {
 	})
 	t.Cleanup(func() {
 		signal.Reset(syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGHUP)
-		setLocalTeardown(nil)
+		setSignalTeardown(nil)
 	})
 
 	returned := make(chan struct{})

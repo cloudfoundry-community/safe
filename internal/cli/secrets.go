@@ -151,8 +151,6 @@ func (c *CLI) cmdExists(command string, args ...string) error {
 		}
 		return err
 	}
-	rc.Cleanup()
-	os.Exit(0)
 	return nil
 }
 

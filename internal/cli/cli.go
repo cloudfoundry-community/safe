@@ -1840,15 +1840,18 @@ func Main(version, buildTime, gitCommit string) {
 		}
 	}
 
+	//An option that does not parse ends the loop with no command set, the
+	// same as no args at all, so it has to be reported before that is taken
+	// for a request for help.
+	if err = p.Error(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "@R{!! %s}\n", err)
+		os.Exit(1)
+	}
+
 	//If there were no args given, the above loop that would try to give help
 	// doesn't execute at all, so we catch it here.
 	if p.Command == "" {
 		_ = r.Execute("help")
-	}
-
-	if err = p.Error(); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "@R{!! %s}\n", err)
-		os.Exit(1)
 	}
 }
 

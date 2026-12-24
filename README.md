@@ -879,6 +879,8 @@ therein to the same paths inside the targeted Vault.  Trees
 will be imported in an additive nature, so existing credentials
 in the same subtree as imported credentials will be left intact.
 
+A secret the export holds one version of is written as a new version, on top of whatever is at its path, and is then deleted or destroyed if that is the state the export records. The versions already there are kept. A secret the export holds several versions of, which only `-a` produces, replaces everything at its path, older versions included, and so does every secret imported with `-s` (`--shallow`).
+
 `safe import` reads all three export formats and works out which one it has from the file itself. It refuses anything else, including a format version it does not know, before it writes anything. A value that the export carried as an object, list, number, boolean, or null is written back as that type.
 
 If you've got an export saved in a file _on-disk_, you can feed

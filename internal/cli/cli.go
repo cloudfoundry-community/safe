@@ -1117,6 +1117,9 @@ inserting garbage data and then destroying it (which is originally done to prese
 -i (--ignore-deleted) will ignore deleted versions from being written during the import.
 -s (--shallow) will write only the latest version for each secret, of those that -I and -i do not ignore.
 
+A secret the file holds one version of is added on top of whatever is at its path, and the versions there are kept. A
+secret the file holds several versions of replaces everything at its path, and so does every secret with -s.
+
 A secret that has no keys in a V1 file, or no version left to write from a V2 or V3 file, is skipped with a warning,
 and whatever is at its path is left alone.
 `}, c.cmdImport)

@@ -999,10 +999,15 @@ func (c *CLI) cmdExport(command string, args ...string) error {
 
 	//firstVersion is the number a versioned export records for the oldest
 	// version of secret. It is 0, which omits the `first` key from the
-	// JSON, when that number is 1 or the export is shallow.
+	// JSON, when that number is 1 or the export is shallow. It is 0 as well
+	// for a live secret in a plain export -d: that takes only the newest value,
+	// as the v1 file does, and is in this format for the sake of others.
 	firstVersion := func(secret vault.SecretEntry) uint {
 		first := secret.Versions[0].Number
 		if first == 1 || opt.Export.Shallow {
+			return 0
+		}
+		if !opt.Export.All && !opt.Export.Typed && secret.Versions[0].State == vault.SecretStateAlive {
 			return 0
 		}
 		return first
@@ -1181,6 +1186,29 @@ func v3ImportSecrets(data map[string]exportSecretV3) (map[string]importSecret, e
 	return out, nil
 }
 
+// hasNoHistory reports whether the literal path is one where a version can be
+// given the number it had: on a KV v2 mount, with no version there yet. A token
+// refused the metadata cannot tell, and the answer is then no.
+func hasNoHistory(v *vault.Vault, path string) (bool, error) {
+	mountVersion, err := v.MountVersion(path)
+	if err != nil {
+		return false, err
+	}
+	if mountVersion != 2 {
+		return false, nil
+	}
+	versions, err := v.Versions(path)
+	switch {
+	case vault.IsNotFound(err):
+		return true, nil
+	case vaultkv.IsForbidden(err):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return len(versions) == 0, nil
+}
+
 func (c *CLI) cmdImport(command string, args ...string) error {
 	opt := c.opt
 	r := c.r
@@ -1338,10 +1366,23 @@ func (c *CLI) cmdImport(command string, args ...string) error {
 				s.Versions = s.Versions[len(s.Versions)-1:]
 			}
 
-			return s.Copy(v, s.Path, vault.TreeCopyOpts{
+			copyOpts := vault.TreeCopyOpts{
 				Clear: true,
 				Pad:   !opt.Import.IgnoreDestroyed && !opt.Import.Shallow,
-			})
+			}
+			//One version is no history to put in place of the one that is
+			// there, whatever its state, so it goes on top instead.
+			if len(secret.versions) == 1 && !opt.Import.Shallow {
+				copyOpts.Clear = false
+				if copyOpts.Pad && firstVersion > 1 {
+					vacant, err := hasNoHistory(v, path)
+					if err != nil {
+						return err
+					}
+					copyOpts.Pad = vacant
+				}
+			}
+			return s.Copy(v, s.Path, copyOpts)
 		})
 		for i, pair := range pairs {
 			if skipped[i] {

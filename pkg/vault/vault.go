@@ -1461,7 +1461,6 @@ func (v *Vault) copySecret(oldpath, newpath string, opts MoveCopyOpts) (copied b
 		return false, fmt.Errorf("cannot deep copy `%s' to `%s': they are the same secret", oldpath, newpath)
 	}
 
-	var toWrite []*Secret
 	if srcKey != "" { //Just a single key.
 		if opts.Deep {
 			return false, fmt.Errorf("cannot take deep copy of a specific key")
@@ -1479,17 +1478,16 @@ func (v *Vault) copySecret(oldpath, newpath string, opts MoveCopyOpts) (copied b
 			dstKey = srcKey
 		}
 
-		dstOrig, err := v.Read(encodedDstPath)
-		if err != nil && !IsSecretNotFound(err) {
+		//The rest of the destination secret is written back with the key, so
+		// go through Update, which starts over if another client changes that
+		// secret in the meantime.
+		_, err = v.Update(encodedDstPath, func(dst *Secret, _ bool) (*Secret, bool, error) {
+			dst.copyKey(dstKey, srcSecret, srcKey)
+			return dst, true, nil
+		})
+		if err != nil {
 			return false, err
 		}
-
-		if IsSecretNotFound(err) {
-			dstOrig = NewSecret()
-		}
-
-		toWrite = append(toWrite, dstOrig)
-		toWrite[0].copyKey(dstKey, srcSecret, srcKey)
 	} else {
 		if dstKey != "" {
 			return false, fmt.Errorf("cannot move full secret `%s` into specific key `%s`", oldpath, newpath)
@@ -1530,13 +1528,6 @@ func (v *Vault) copySecret(oldpath, newpath string, opts MoveCopyOpts) (copied b
 		}
 
 		err = t[0].Copy(v, dstPath, TreeCopyOpts{Clear: opts.Deep, Pad: opts.Deep})
-		if err != nil {
-			return false, err
-		}
-	}
-
-	for i := range toWrite {
-		err := v.Write(encodedDstPath, toWrite[i])
 		if err != nil {
 			return false, err
 		}

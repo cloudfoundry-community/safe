@@ -210,7 +210,7 @@ func TestRoundTripAllKeyTypes(t *testing.T) {
 			// the parsed cert because Certificate.PublicKey is only populated
 			// by parsing — Sign() sets only Certificate.Raw. This mirrors the
 			// real CLI path (load from Vault, then validate).
-			sec, err := cert.Secret(false)
+			sec, err := cert.Secret()
 			if err != nil {
 				t.Fatalf("Secret: %v", err)
 			}
@@ -280,7 +280,7 @@ func TestCACrossTypeSignAndCRL(t *testing.T) {
 		ca := issueSpec(t, caSpec, true)
 
 		// CA Secret() exercises CreateRevocationList with this signer type.
-		caSec, err := ca.Secret(false)
+		caSec, err := ca.Secret()
 		if err != nil {
 			t.Fatalf("CA(%s) Secret/CRL: %v", caSpec.Describe(), err)
 		}
@@ -304,7 +304,7 @@ func TestCACrossTypeSignAndCRL(t *testing.T) {
 			// Round-trip the signed leaf and validate the parsed result, so
 			// the cross-typed key/cert correspondence is checked on the real
 			// (parsed) path.
-			leafSec, err := leaf.Secret(false)
+			leafSec, err := leaf.Secret()
 			if err != nil {
 				t.Fatalf("leaf(%s) Secret: %v", leafSpec.Describe(), err)
 			}

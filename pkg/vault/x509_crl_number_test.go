@@ -35,7 +35,7 @@ func signingCA(t *testing.T) *vault.X509 {
 // along with the secret it wrote.
 func publish(t *testing.T, ca *vault.X509) (int64, *vault.Secret) {
 	t.Helper()
-	s, err := ca.Secret(false)
+	s, err := ca.Secret()
 	if err != nil {
 		t.Fatalf("Secret: %v", err)
 	}

@@ -126,7 +126,7 @@ func TestABigSerialRoundTripsThroughTheSecret(t *testing.T) {
 	}
 	ca.Serial = new(big.Int).Set(want)
 
-	s, err := ca.Secret(false)
+	s, err := ca.Secret()
 	if err != nil {
 		t.Fatalf("Secret: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestABigSerialRoundTripsThroughTheSecret(t *testing.T) {
 // still refuses.
 func TestAMalformedSerialStillRefusesToParse(t *testing.T) {
 	ca := caNamed(t, "malformed")
-	s, err := ca.Secret(false)
+	s, err := ca.Secret()
 	if err != nil {
 		t.Fatalf("Secret: %v", err)
 	}

@@ -236,7 +236,7 @@ func checkAuthority(ca *vault.X509, path string) error {
 // saveOver puts x into s, the secret read from where x is kept, and leaves
 // whatever else s holds as it was.
 func saveOver(s *vault.Secret, x *vault.X509) error {
-	out, err := x.Secret(false)
+	out, err := x.Secret()
 	if err != nil {
 		return err
 	}
@@ -251,7 +251,7 @@ func saveOver(s *vault.Secret, x *vault.X509) error {
 // saveNew saves x at path unless there is a secret there, which it reports as
 // taken and leaves alone.
 func saveNew(v *vault.Vault, path string, x *vault.X509) (taken bool, err error) {
-	out, err := x.Secret(false)
+	out, err := x.Secret()
 	if err != nil {
 		return false, err
 	}
@@ -579,7 +579,7 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 		if opt.SkipIfExists {
 			taken[i], writeErrs[i] = saveNew(v, target.arg, target.cert)
 		} else {
-			writeErrs[i] = target.cert.SaveTo(v, target.arg, false)
+			writeErrs[i] = target.cert.SaveTo(v, target.arg)
 		}
 		return nil
 	})

@@ -15,7 +15,7 @@ import (
 func TestCAWithoutKeyUsagesSignsItsRevocationList(t *testing.T) {
 	t.Parallel()
 	ca := parseX509(t, importCertificate(t, caTemplate("old", 0), nil))
-	stored, err := ca.Secret(false)
+	stored, err := ca.Secret()
 	if err != nil {
 		t.Fatalf("save the CA: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestCAWithoutKeyUsagesSignsItsRevocationList(t *testing.T) {
 func TestCAWhoseKeyUsagesLeaveOutCRLSignIsRefused(t *testing.T) {
 	t.Parallel()
 	ca := parseX509(t, importCertificate(t, caTemplate("strict", x509.KeyUsageCertSign), nil))
-	if _, err := ca.Secret(false); err == nil || !strings.Contains(err.Error(), "crl_sign") {
+	if _, err := ca.Secret(); err == nil || !strings.Contains(err.Error(), "crl_sign") {
 		t.Errorf("error = %v, want one that says crl_sign is missing", err)
 	}
 }

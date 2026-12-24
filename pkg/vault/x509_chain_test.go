@@ -33,7 +33,7 @@ func chained(t *testing.T) (*vault.X509, *vault.X509) {
 		t.Fatalf("sign the intermediate: %v", err)
 	}
 
-	s, err := inter.Secret(false)
+	s, err := inter.Secret()
 	if err != nil {
 		t.Fatalf("Secret: %v", err)
 	}
@@ -81,7 +81,7 @@ func certificates(t *testing.T, bundle string) []string {
 func TestSavingACertificateKeepsItsChain(t *testing.T) {
 	inter, _ := chained(t)
 
-	s, err := inter.Secret(false)
+	s, err := inter.Secret()
 	if err != nil {
 		t.Fatalf("Secret: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestSavingACertificateKeepsItsChain(t *testing.T) {
 func TestTheCombinedAttributeKeepsTheChainToo(t *testing.T) {
 	inter, _ := chained(t)
 
-	s, err := inter.Secret(false)
+	s, err := inter.Secret()
 	if err != nil {
 		t.Fatalf("Secret: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestTheCombinedAttributeKeepsTheChainToo(t *testing.T) {
 func TestSavingACertificateWithNoChainAddsNothing(t *testing.T) {
 	ca := signingCA(t)
 
-	s, err := ca.Secret(false)
+	s, err := ca.Secret()
 	if err != nil {
 		t.Fatalf("Secret: %v", err)
 	}

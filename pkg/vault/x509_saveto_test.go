@@ -25,7 +25,7 @@ func TestSaveToWritesCASecret(t *testing.T) {
 	v, fv := newTestVault(t)
 	ca := signingCA(t)
 
-	if err := ca.SaveTo(v, "secret/x509/ca", false); err != nil {
+	if err := ca.SaveTo(v, "secret/x509/ca"); err != nil {
 		t.Fatalf("SaveTo: %v", err)
 	}
 
@@ -65,7 +65,7 @@ func TestSaveToLeafOmitsCAEntries(t *testing.T) {
 		t.Fatalf("sign leaf: %v", err)
 	}
 
-	if err := leaf.SaveTo(v, "secret/x509/leaf", false); err != nil {
+	if err := leaf.SaveTo(v, "secret/x509/leaf"); err != nil {
 		t.Fatalf("SaveTo: %v", err)
 	}
 
@@ -91,7 +91,7 @@ func TestSaveToSurfacesWriteErrors(t *testing.T) {
 	v, fv := newTestVault(t)
 	ca := signingCA(t)
 
-	if err := ca.SaveTo(v, "secret/x509/ca:certificate", false); err == nil {
+	if err := ca.SaveTo(v, "secret/x509/ca:certificate"); err == nil {
 		t.Fatal("expected an error writing to a path:key path, got nil")
 	}
 	secretAbsent(t, fv, "secret/x509/ca")

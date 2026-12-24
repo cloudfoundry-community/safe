@@ -15,7 +15,7 @@ import (
 // `safe x509 show' has one in.
 func throughVault(t *testing.T, x *vault.X509) *vault.X509 {
 	t.Helper()
-	s, err := x.Secret(false)
+	s, err := x.Secret()
 	if err != nil {
 		t.Fatalf("Secret: %v", err)
 	}

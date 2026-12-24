@@ -27,7 +27,7 @@ func TestGenerateKeyOverlapsTheCAFetch(t *testing.T) {
 	fv.mountV2("kv2")
 
 	ca := caNamed(t, "authority")
-	s, err := ca.Secret(false)
+	s, err := ca.Secret()
 	if err != nil {
 		t.Fatalf("Secret: %v", err)
 	}

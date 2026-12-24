@@ -51,7 +51,7 @@ func newLeaf(t *testing.T, ca *vault.X509, cn string) *vault.X509 {
 // storeCert writes a certificate to the fake Vault the way safe would.
 func storeCert(t *testing.T, fv *cliFakeVault, path string, x *vault.X509) {
 	t.Helper()
-	s, err := x.Secret(false)
+	s, err := x.Secret()
 	if err != nil {
 		t.Fatalf("Secret for %s: %v", path, err)
 	}

@@ -67,7 +67,7 @@ func leafSignedBy(t *testing.T, ca *vault.X509) *vault.X509 {
 // writeCert stores a certificate where the Vault under test can read it.
 func writeCert(t *testing.T, v *vault.Vault, path string, x *vault.X509) {
 	t.Helper()
-	s, err := x.Secret(false)
+	s, err := x.Secret()
 	if err != nil {
 		t.Fatalf("Secret: %v", err)
 	}

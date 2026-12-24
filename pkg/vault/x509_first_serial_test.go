@@ -16,7 +16,7 @@ func TestImportedCADoesNotCountFromOne(t *testing.T) {
 	usage := x509.KeyUsageCertSign | x509.KeyUsageCRLSign
 	first := map[string]bool{}
 	for range 3 {
-		stored, err := parseX509(t, importCertificate(t, caTemplate("root", usage), nil)).Secret(false)
+		stored, err := parseX509(t, importCertificate(t, caTemplate("root", usage), nil)).Secret()
 		if err != nil {
 			t.Fatalf("save the CA: %v", err)
 		}
@@ -32,7 +32,7 @@ func TestImportedCADoesNotCountFromOne(t *testing.T) {
 
 		//From there on it counts, and saving the CA again keeps its place.
 		start := ca.Serial.Text(16)
-		again, err := ca.Secret(false)
+		again, err := ca.Secret()
 		if err != nil {
 			t.Fatalf("save the CA again: %v", err)
 		}
@@ -54,7 +54,7 @@ func TestNewCAStillCountsFromOne(t *testing.T) {
 	t.Parallel()
 	ca := parseX509(t, importCertificate(t, caTemplate("root", x509.KeyUsageCertSign|x509.KeyUsageCRLSign), nil))
 	ca.MakeCA()
-	stored, err := ca.Secret(false)
+	stored, err := ca.Secret()
 	if err != nil {
 		t.Fatalf("save the CA: %v", err)
 	}

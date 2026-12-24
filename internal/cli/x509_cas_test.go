@@ -40,7 +40,7 @@ func secretToKV(s *vault.Secret) map[string]string {
 // on the v2 fake, the way safe would.
 func storeCertV2(t *testing.T, fv *cliFakeVault, path string, x *vault.X509) {
 	t.Helper()
-	s, err := x.Secret(false)
+	s, err := x.Secret()
 	if err != nil {
 		t.Fatalf("Secret for %s: %v", path, err)
 	}
@@ -166,7 +166,7 @@ func injectConcurrentIssuance(t *testing.T, fv *cliFakeVault, caPath string) fun
 			return
 		}
 		their.ReserveSerials(1)
-		s, err := their.Secret(false)
+		s, err := their.Secret()
 		if err != nil {
 			t.Errorf("concurrent issuance at %s: %v", caPath, err)
 			return
@@ -181,7 +181,7 @@ func injectConcurrentIssuance(t *testing.T, fv *cliFakeVault, caPath string) fun
 // exists to survive.
 func injectConcurrentCAKeySwap(t *testing.T, fv *cliFakeVault, caPath string, swap *vault.X509) func() {
 	return func() {
-		s, err := swap.Secret(false)
+		s, err := swap.Secret()
 		if err != nil {
 			t.Errorf("swap CA at %s: %v", caPath, err)
 			return
@@ -199,7 +199,7 @@ func injectConcurrentRevocation(t *testing.T, fv *cliFakeVault, caPath string, l
 			return
 		}
 		their.Revoke(leaf)
-		s, err := their.Secret(false)
+		s, err := their.Secret()
 		if err != nil {
 			t.Errorf("concurrent revocation at %s: %v", caPath, err)
 			return
@@ -263,7 +263,7 @@ func TestX509IssueCRLNumberBumpsOnceAcrossRetry(t *testing.T) {
 			return
 		}
 		for range 2 {
-			s, err := their.Secret(false)
+			s, err := their.Secret()
 			if err != nil {
 				t.Errorf("concurrent CRL publish: %v", err)
 				return
@@ -487,7 +487,7 @@ func TestX509RevokeAgainstSwappedAuthorityRefuses(t *testing.T) {
 
 	fv.afterRequest(`^GET /v1/secret/data/ca(\?.*)?$`, 1, func() {
 		stranger := newCA(t, "stranger")
-		s, err := stranger.Secret(false)
+		s, err := stranger.Secret()
 		if err != nil {
 			t.Errorf("build the stranger CA: %v", err)
 			return

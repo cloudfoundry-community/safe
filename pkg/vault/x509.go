@@ -976,7 +976,7 @@ func (x *X509) MakeCA() {
 	}
 }
 
-func (x X509) Secret(skipIfExists bool) (*Secret, error) {
+func (x X509) Secret() (*Secret, error) {
 	s := NewSecret()
 
 	cert := string(pem.EncodeToMemory(&pem.Block{
@@ -999,15 +999,15 @@ func (x X509) Secret(skipIfExists bool) (*Secret, error) {
 		return s, err
 	}
 
-	err = s.Set("certificate", cert, skipIfExists)
+	err = s.Set("certificate", cert, false)
 	if err != nil {
 		return s, err
 	}
-	err = s.Set("key", key, skipIfExists)
+	err = s.Set("key", key, false)
 	if err != nil {
 		return s, err
 	}
-	err = s.Set("combined", cert+key, skipIfExists)
+	err = s.Set("combined", cert+key, false)
 	if err != nil {
 		return s, err
 	}
@@ -1026,7 +1026,7 @@ func (x X509) Secret(skipIfExists bool) (*Secret, error) {
 			x.Serial = start.Add(start, big.NewInt(1))
 		}
 
-		err = s.Set("serial", x.Serial.Text(16), skipIfExists)
+		err = s.Set("serial", x.Serial.Text(16), false)
 		if err != nil {
 			return s, err
 		}
@@ -1080,7 +1080,7 @@ func (x X509) Secret(skipIfExists bool) (*Secret, error) {
 		err = s.Set("crl", string(pem.EncodeToMemory(&pem.Block{
 			Type:  "X509 CRL",
 			Bytes: b,
-		})), skipIfExists)
+		})), false)
 		if err != nil {
 			return s, err
 		}
@@ -1089,8 +1089,8 @@ func (x X509) Secret(skipIfExists bool) (*Secret, error) {
 	return s, nil
 }
 
-func (ca *X509) SaveTo(v *Vault, path string, skipIfExists bool) error {
-	s, err := ca.Secret(skipIfExists)
+func (ca *X509) SaveTo(v *Vault, path string) error {
+	s, err := ca.Secret()
 	if err != nil {
 		return err
 	}

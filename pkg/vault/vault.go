@@ -1880,6 +1880,9 @@ func (v *Vault) FindSigningCA(cert *X509, certPath string, signPath string) (*X5
 			}
 			caPath := certPath[0:slash] + "/ca"
 			s, err := v.Read(caPath)
+			if err != nil && !IsNotFound(err) {
+				return nil, "", fmt.Errorf("no signing authority provided, and the 'ca' sibling at %s could not be read: %w", caPath, err)
+			}
 			if err != nil {
 				return nil, "", fmt.Errorf("no signing authority provided and no 'ca' sibling found")
 			}

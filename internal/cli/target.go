@@ -579,7 +579,15 @@ func (c *CLI) cmdAuth(command string, args ...string) error {
 		if opt.Auth.Path != "" {
 			return fmt.Errorf("Setting a custom path is not supported for token auth")
 		}
-		token = prompt.Secure("Token: ")
+		token, err = prompt.SecureE("Token: ")
+		if err != nil {
+			return fmt.Errorf("could not read the token: %w", err)
+		}
+		//Saving nothing would throw away a token that may still be good, and
+		// clearing one on purpose is what logout is for.
+		if strings.TrimSpace(token) == "" {
+			return fmt.Errorf("no token given; the saved token is unchanged (to clear it, run `safe logout')")
+		}
 
 	case "ldap":
 		username := prompt.Normal("LDAP username: ")

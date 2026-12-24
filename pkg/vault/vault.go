@@ -908,10 +908,14 @@ func (v *Vault) UpdateSteps(path string, steps int, fn func(step int, s *Secret,
 
 // errIfFolder returns an error with your provided message if the given path is a folder.
 // Can also throw an error if contacting the backend failed, in which case that error
-// is returned.
+// is returned. A path that names a key or a version asks for part of a secret, so
+// a folder of the same name is no answer to it.
 func (v *Vault) errIfFolder(path, message string, args ...any) error {
-	path = Canonicalize(path)
-	if _, err := v.List(path); err == nil {
+	literal, key, version := ParsePath(path)
+	if key != "" || version != 0 {
+		return nil
+	}
+	if _, err := v.List(literal); err == nil {
 		//We don't want the folder error to be ignored because of the -f flag to rm,
 		// so we explicitly don't make this a secretNotFound error
 		return fmt.Errorf(message, args...)

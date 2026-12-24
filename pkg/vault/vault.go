@@ -1363,13 +1363,21 @@ type MoveCopyOpts struct {
 // no-key -> key is bad. That makes no sense and the user should feel bad.
 // Returns KeyNotFoundError if there is no such specified key in the secret at oldpath
 func (v *Vault) Copy(oldpath, newpath string, opts MoveCopyOpts) error {
+	_, err := v.copySecret(oldpath, newpath, opts)
+	return err
+}
+
+// copySecret is Copy that also reports whether anything was copied. Declining
+// to overwrite an existing destination is not an error, so a nil error alone
+// does not mean the data now exists at newpath -- which is what a move has to
+// know before it removes the source.
+func (v *Vault) copySecret(oldpath, newpath string, opts MoveCopyOpts) (copied bool, err error) {
 	oldpath = Canonicalize(oldpath)
 	newpath = Canonicalize(newpath)
 
 	if opts.DeletedVersions && !opts.Deep {
-		return fmt.Errorf("DeletedVersions requires Deep to be set")
+		return false, fmt.Errorf("DeletedVersions requires Deep to be set")
 	}
-	var err error
 	reqState := verifyStateAlive
 	if opts.DeletedVersions {
 		reqState = verifyStateAliveOrDeleted
@@ -1380,7 +1388,7 @@ func (v *Vault) Copy(oldpath, newpath string, opts MoveCopyOpts) error {
 		AnyVersion: opts.Deep,
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if opts.SkipIfExists {
@@ -1388,9 +1396,9 @@ func (v *Vault) Copy(oldpath, newpath string, opts MoveCopyOpts) error {
 			if !opts.Quiet {
 				_, _ = ansi.Fprintf(os.Stderr, "@R{Cowardly refusing to copy/move data into} @C{%s}@R{, as that would clobber existing data}\n", newpath)
 			}
-			return nil
+			return false, nil
 		} else if !IsNotFound(err) {
-			return err
+			return false, err
 		}
 	}
 
@@ -1402,25 +1410,25 @@ func (v *Vault) Copy(oldpath, newpath string, opts MoveCopyOpts) error {
 	encodedDstPath := EncodePath(dstPath, "", 0)
 
 	if dstVersion != 0 {
-		return fmt.Errorf("copying a secret to a specific destination version is not supported")
+		return false, fmt.Errorf("copying a secret to a specific destination version is not supported")
 	}
 
 	if opts.Deep && srcVersion != 0 {
-		return fmt.Errorf("performing a deep copy of a specified version is not supported")
+		return false, fmt.Errorf("performing a deep copy of a specified version is not supported")
 	}
 
 	var toWrite []*Secret
 	if srcKey != "" { //Just a single key.
 		if opts.Deep {
-			return fmt.Errorf("cannot take deep copy of a specific key")
+			return false, fmt.Errorf("cannot take deep copy of a specific key")
 		}
 		srcSecret, err := v.Read(oldpath)
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		if !srcSecret.Has(srcKey) {
-			return NewKeyNotFoundError(oldpath, srcKey)
+			return false, NewKeyNotFoundError(oldpath, srcKey)
 		}
 
 		if dstKey == "" {
@@ -1429,7 +1437,7 @@ func (v *Vault) Copy(oldpath, newpath string, opts MoveCopyOpts) error {
 
 		dstOrig, err := v.Read(encodedDstPath)
 		if err != nil && !IsSecretNotFound(err) {
-			return err
+			return false, err
 		}
 
 		if IsSecretNotFound(err) {
@@ -1440,7 +1448,7 @@ func (v *Vault) Copy(oldpath, newpath string, opts MoveCopyOpts) error {
 		toWrite[0].copyKey(dstKey, srcSecret, srcKey)
 	} else {
 		if dstKey != "" {
-			return fmt.Errorf("cannot move full secret `%s` into specific key `%s`", oldpath, newpath)
+			return false, fmt.Errorf("cannot move full secret `%s` into specific key `%s`", oldpath, newpath)
 		}
 		t, err := v.ConstructSecrets(srcPath, TreeOpts{
 			FetchKeys:           true,
@@ -1451,12 +1459,12 @@ func (v *Vault) Copy(oldpath, newpath string, opts MoveCopyOpts) error {
 		})
 
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		if len(t) == 0 {
 			// Prevent a panic
-			return NewSecretNotFoundError(srcPath)
+			return false, NewSecretNotFoundError(srcPath)
 		}
 
 		if srcVersion != 0 {
@@ -1471,18 +1479,18 @@ func (v *Vault) Copy(oldpath, newpath string, opts MoveCopyOpts) error {
 
 		err = t[0].Copy(v, dstPath, TreeCopyOpts{Clear: opts.Deep, Pad: opts.Deep})
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 
 	for i := range toWrite {
 		err := v.Write(encodedDstPath, toWrite[i])
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 
-	return nil
+	return true, nil
 }
 
 // MoveCopyTree will recursively copy all nodes from the root to the new location.
@@ -1611,9 +1619,14 @@ func (v *Vault) Move(oldpath, newpath string, opts MoveCopyOpts) error {
 		return fmt.Errorf("can't move `%s': %w. Did you mean cp?", oldpath, err)
 	}
 
-	err = v.Copy(oldpath, newpath, opts)
+	copied, err := v.copySecret(oldpath, newpath, opts)
 	if err != nil {
 		return err
+	}
+	if !copied {
+		//The copy declined to overwrite the destination, so the source still
+		// holds the only copy of its data.
+		return nil
 	}
 
 	if opts.Deep && opts.DeletedVersions {

@@ -1013,6 +1013,11 @@ func (c *CLI) cmdUnseal(command string, args ...string) error {
 	if err := v.SetURL(addrs[0]); err != nil {
 		return err
 	}
+	// A Vault that was never initialized counts as sealed, but it has no keys
+	// to ask for. Any other health error is left to the calls below.
+	if vaultkv.IsUninitialized(v.Client().Client.Health(true)) {
+		return fmt.Errorf("the Vault at %s is not initialized; run `safe init' to initialize it", addrs[0])
+	}
 	nkeys, err := v.SealKeys()
 	if err != nil {
 		return err

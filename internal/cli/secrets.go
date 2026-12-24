@@ -823,12 +823,8 @@ func (c *CLI) cmdRevert(command string, args ...string) error {
 	}
 
 	targetVersion, err := strconv.ParseUint(args[1], 10, 64)
-	if err != nil {
+	if err != nil || targetVersion == 0 {
 		return fmt.Errorf("VERSION must be a positive integer")
-	}
-
-	if targetVersion == 0 {
-		return nil
 	}
 
 	//Check what the most recent version is to avoid setting the latest version if unnecessary.

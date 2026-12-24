@@ -1235,18 +1235,20 @@ func (c *CLI) cmdRekey(command string, args ...string) error {
 		return err
 	}
 
-	if opt.Rekey.Persist {
-		if err := v.SaveSealKeys(keys); err != nil {
-			return fmt.Errorf("failed to save seal keys: %w", err)
-		}
-	}
-
+	// The old keys stopped working when the rekey completed, and nothing else
+	// holds the new ones yet, so they are shown before saving them can fail.
 	_, _ = fmt.Printf("@G{Your Vault has been re-keyed.} Please take note of your new unseal keys and @R{store them safely!}\n")
 	for i, key := range keys {
 		if len(opt.Rekey.GPG) == len(keys) {
 			_, _ = fmt.Printf("Unseal key for @c{%s}:\n@y{%s}\n", opt.Rekey.GPG[i], key)
 		} else {
 			_, _ = fmt.Printf("Unseal key %d: @y{%s}\n", i+1, key)
+		}
+	}
+
+	if opt.Rekey.Persist {
+		if err := v.SaveSealKeys(keys); err != nil {
+			return fmt.Errorf("failed to save seal keys: %w", err)
 		}
 	}
 

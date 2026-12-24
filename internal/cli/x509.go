@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/x509"
@@ -882,6 +883,20 @@ func (c *CLI) cmdX509Renew(command string, args ...string) error {
 	return nil
 }
 
+// keyReplacedSince reports whether ca is the authority that issued cert, now
+// holding a different key. It is asked about a certificate whose signature
+// ca's key does not account for, and only picks the words the refusal is put
+// in: a name is all the two have in common, which is no reason to accept the
+// certificate as one of ca's own. A certificate that names ca's current key
+// and still fails the check is damaged rather than old.
+func keyReplacedSince(cert, ca *vault.X509) bool {
+	if !cert.IssuedBy(ca) {
+		return false
+	}
+	signer, current := cert.Certificate.AuthorityKeyId, ca.Certificate.SubjectKeyId
+	return len(signer) == 0 || len(current) == 0 || !bytes.Equal(signer, current)
+}
+
 func (c *CLI) cmdX509Revoke(command string, args ...string) error {
 	opt := c.opt
 	r := c.r
@@ -968,6 +983,10 @@ func (c *CLI) cmdX509Revoke(command string, args ...string) error {
 			cert.Certificate.RawTBSCertificate,
 			cert.Certificate.Signature,
 		); err != nil {
+			if keyReplacedSince(cert, ca) {
+				return nil, false, fmt.Errorf("%s was issued before %s was reissued, and cannot be revoked under the new key",
+					args[0], opt.X509.Revoke.SignedBy)
+			}
 			return nil, false, fmt.Errorf("%s was not signed by %s", args[0], opt.X509.Revoke.SignedBy)
 		}
 

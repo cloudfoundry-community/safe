@@ -632,6 +632,7 @@ func resign(v *vault.Vault, path string, stored, cert *vault.X509, caPath string
 				return nil, false, err
 			}
 			cert.Certificate.SignatureAlgorithm = algorithm
+			cert.Intermediaries = chainUnder(ca, stored)
 			if err := ca.Sign(cert, ttl); err != nil {
 				return nil, false, err
 			}
@@ -659,6 +660,7 @@ func resign(v *vault.Vault, path string, stored, cert *vault.X509, caPath string
 		cert.Serial, cert.CRL = current.Serial, current.CRL
 		if selfSigning {
 			cert.Certificate.SignatureAlgorithm = algorithm
+			cert.Intermediaries = chainUnder(stored, stored)
 			if err := cert.Sign(cert, ttl); err != nil {
 				return nil, false, err
 			}
@@ -669,6 +671,24 @@ func resign(v *vault.Vault, path string, stored, cert *vault.X509, caPath string
 		return s, true, nil
 	})
 	return err
+}
+
+// chainUnder returns the certificates to keep behind cert once ca has signed
+// it. One stored without any stays that way, and one that ca issued before
+// keeps what it has. One that moves to ca leaves the chain of its old issuer
+// and gets ca's own, without the root, which clients have to have already.
+// Signing itself, it has no issuer left to name.
+func chainUnder(ca, cert *vault.X509) []*x509.Certificate {
+	if len(cert.Intermediaries) == 0 || cert.IssuedBy(ca) {
+		return cert.Intermediaries
+	}
+	if ca == cert {
+		return nil
+	}
+	if selfSigned(ca) {
+		return ca.Intermediaries
+	}
+	return append([]*x509.Certificate{ca.Certificate}, ca.Intermediaries...)
 }
 
 // sameCertificate reports whether a and b are one certificate with one key.

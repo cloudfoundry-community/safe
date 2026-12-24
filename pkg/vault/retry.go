@@ -3,11 +3,13 @@ package vault
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -58,7 +60,39 @@ func newRetryTransport(next http.RoundTripper) *retryTransport {
 	return &retryTransport{next: next, sleep: sleepBackoff}
 }
 
+// redirectedMethodError returns an error if req is where a redirect led and its
+// method is no longer the one the redirected request had. Go sends a GET after
+// a 301, 302, or 303 whatever was asked for, so a write or a delete would come
+// back as a read that succeeded. A redirect that keeps the method is fine, and
+// is how a standby Vault points at the active node.
+//
+// It lives here and not in a CheckRedirect of our own because vaultkv installs
+// that hook itself, to limit the hops and stamp the token, only when the client
+// does not have one.
+func redirectedMethodError(req *http.Request) error {
+	if req.Response == nil || req.Response.Request == nil {
+		return nil
+	}
+	asked := req.Response.Request.Method
+	if asked == "" {
+		asked = http.MethodGet
+	}
+	if strings.EqualFold(asked, req.Method) {
+		return nil
+	}
+	target := req.URL.Scheme + "://" + req.URL.Host
+	return fmt.Errorf("refusing to follow a %d redirect to %s: it would turn this %s into a %s and change nothing. Target %s directly if that is the Vault",
+		req.Response.StatusCode, target, asked, req.Method, target)
+}
+
 func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := redirectedMethodError(req); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
+
 	// The body guard is belt-and-braces: vaultkv's GETs carry no body, and
 	// a consumed body could not be replayed anyway.
 	if req.Method != http.MethodGet || req.Body != nil {

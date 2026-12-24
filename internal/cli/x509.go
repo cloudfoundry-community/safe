@@ -369,9 +369,10 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 		}
 	}
 
-	//A bad key spec or a malformed subject is knowable from the flags and
-	// paths alone, so both are refused before the CA read and before any
-	// key generation is paid for.
+	//A malformed key spec, subject, key usage, signature algorithm, or
+	// lifetime is knowable from the flags and paths alone, so all of them
+	// are refused before the CA read and before any key generation is paid
+	// for.
 	spec, err := vault.ResolveKeySpec(opt.X509.Issue.Type, opt.X509.Issue.Bits, opt.X509.Issue.Curve, nil)
 	if err != nil {
 		return err
@@ -382,13 +383,16 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 		}
 	}
 
-	if opt.X509.Issue.CA {
-		usage, _, err := vault.HandleJointKeyUsages(opt.X509.Issue.KeyUsage)
-		if err != nil {
+	usage, _, err := vault.HandleJointKeyUsages(opt.X509.Issue.KeyUsage)
+	if err != nil {
+		return err
+	}
+	if opt.X509.Issue.CA && usage != 0 && usage&x509.KeyUsageCRLSign == 0 {
+		return fmt.Errorf("a certificate authority needs the crl_sign key usage to sign its revocation list; add --key-usage crl_sign")
+	}
+	if opt.X509.Issue.SigAlgorithm != "" {
+		if _, err := vault.TranslateSignatureAlgorithm(opt.X509.Issue.SigAlgorithm); err != nil {
 			return err
-		}
-		if usage != 0 && usage&x509.KeyUsageCRLSign == 0 {
-			return fmt.Errorf("a certificate authority needs the crl_sign key usage to sign its revocation list; add --key-usage crl_sign")
 		}
 	}
 
@@ -397,6 +401,10 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 		if opt.X509.Issue.CA {
 			opt.X509.Issue.TTL = "10y"
 		}
+	}
+	ttl, err := duration(opt.X509.Issue.TTL)
+	if err != nil {
+		return err
 	}
 
 	// buildCerts assembles the batch's certificate templates around
@@ -431,10 +439,6 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 			return err
 		}
 		if _, err := buildCerts(keys); err != nil {
-			return err
-		}
-		ttl, err := duration(opt.X509.Issue.TTL)
-		if err != nil {
 			return err
 		}
 		for _, target := range targets {
@@ -497,10 +501,6 @@ func (c *CLI) cmdX509Issue(command string, args ...string) error {
 				keys, joined = drawn.keys, true
 			}
 			certs, err := buildCerts(keys)
-			if err != nil {
-				return nil, false, err
-			}
-			ttl, err := duration(opt.X509.Issue.TTL)
 			if err != nil {
 				return nil, false, err
 			}

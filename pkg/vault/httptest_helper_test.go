@@ -65,6 +65,11 @@ type fakeVault struct {
 	// modeling a token whose policy denies part of the tree.
 	forbidden map[string]bool
 
+	// forbiddenData marks v2 secret paths whose data read alone returns 403,
+	// modeling a token that can list a secret and read its metadata but not
+	// its values. See forbidData.
+	forbiddenData map[string]bool
+
 	// pki holds registered PKI mount names (for sys/mounts responses).
 	pki map[string]bool
 

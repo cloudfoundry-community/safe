@@ -112,6 +112,18 @@ func (f *fakeVault) trimV2(path string, newFirst uint) {
 	h.first = newFirst
 }
 
+// forbidData makes reads of a v2 secret's data return 403 while its listing,
+// its metadata, and every write still work, unlike forbid, which refuses the
+// listing as well.
+func (f *fakeVault) forbidData(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.forbiddenData == nil {
+		f.forbiddenData = map[string]bool{}
+	}
+	f.forbiddenData[path] = true
+}
+
 // v2States reports each version of a path as "alive", "deleted", or
 // "destroyed", oldest first, for assertions.
 func (f *fakeVault) v2States(path string) []string {
@@ -308,7 +320,7 @@ func (f *fakeVault) serveV2Data(w http.ResponseWriter, r *http.Request, path str
 		w.WriteHeader(http.StatusNoContent)
 
 	case http.MethodGet:
-		if f.forbidden[path] {
+		if f.forbidden[path] || f.forbiddenData[path] {
 			jsonErr(w, http.StatusForbidden, "permission denied")
 			return
 		}

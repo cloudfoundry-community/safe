@@ -1456,16 +1456,24 @@ func (v *Vault) copySecret(oldpath, newpath string, opts MoveCopyOpts) (copied b
 		if dstKey != "" {
 			return false, fmt.Errorf("cannot move full secret `%s` into specific key `%s`", oldpath, newpath)
 		}
+		//The walk skips a version it is not allowed to read and leaves it
+		// empty. Copying that would replace the destination with nothing, and
+		// a move would go on to remove the source.
+		var skipped atomic.Uint64
 		t, err := v.ConstructSecrets(srcPath, TreeOpts{
 			FetchKeys:           true,
 			GetOnly:             true,
 			FetchAllVersions:    opts.Deep || srcVersion != 0,
 			GetDeletedVersions:  opts.Deep && opts.DeletedVersions,
 			AllowDeletedSecrets: opts.Deep || srcVersion != 0,
+			SkippedForbidden:    &skipped,
 		})
 
 		if err != nil {
 			return false, err
+		}
+		if n := skipped.Load(); n > 0 {
+			return false, fmt.Errorf("cannot copy `%s': %d version(s) of it could not be read (permission denied)", oldpath, n)
 		}
 
 		if len(t) == 0 {

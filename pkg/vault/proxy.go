@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	socks5 "github.com/armon/go-socks5"
@@ -232,7 +233,69 @@ func StartSSHTunnel(conf SOCKS5SSHConfig) (*ssh.Client, error) {
 		Timeout:           30 * time.Second,
 	}
 
-	return ssh.Dial("tcp", conf.Host, sshConfig)
+	return dialSSH(conf.Host, sshConfig)
+}
+
+// dialSSH is ssh.Dial with config.Timeout covering the handshake as well as
+// the connection. The host key is judged in the middle of the handshake, and
+// that can mean asking somebody about it, so the clock stops for as long as
+// the judging takes and starts again after it.
+func dialSSH(addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
+	conn, err := net.DialTimeout("tcp", addr, config.Timeout)
+	if err != nil {
+		return nil, err
+	}
+
+	//A host that changes its key is judged again in the middle of a long
+	// connection. By then the limit has done its work, and putting it back
+	// would cut off a tunnel that is in use.
+	var (
+		mu   sync.Mutex
+		open bool
+	)
+	limit := func(on bool) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if open {
+			return nil
+		}
+		var deadline time.Time
+		if on {
+			deadline = time.Now().Add(config.Timeout)
+		}
+		return conn.SetDeadline(deadline)
+	}
+
+	limited := *config
+	limited.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		if err := limit(false); err != nil {
+			return err
+		}
+		if err := config.HostKeyCallback(hostname, remote, key); err != nil {
+			return err
+		}
+		return limit(true)
+	}
+
+	if err := limit(true); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	sshConn, channels, requests, err := ssh.NewClientConn(conn, addr, &limited)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+
+	mu.Lock()
+	open = true
+	err = conn.SetDeadline(time.Time{})
+	mu.Unlock()
+	if err != nil {
+		_ = sshConn.Close()
+		return nil, err
+	}
+	return ssh.NewClient(sshConn, channels, requests), nil
 }
 
 // StartSOCKS5Server makes an SSH connection according to the given config, starts

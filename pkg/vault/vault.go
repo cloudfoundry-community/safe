@@ -414,6 +414,15 @@ func (v *Vault) readLatestWithMeta(path string) (*Secret, vaultkv.KVVersion, err
 	return secret, meta, nil
 }
 
+// latestIsGone reports whether Vault answers a read of the secret at a literal
+// path by saying that there is no live value there: no secret, or one whose
+// newest version is deleted or destroyed. A read that is refused, or fails some
+// other way, says neither, and the answer is false.
+func (v *Vault) latestIsGone(path string) bool {
+	_, _, err := v.readLatestWithMeta(path)
+	return vaultkv.IsNotFound(err)
+}
+
 // notFoundReading turns a 404 from a read into the most specific not-found
 // error it can. A versioned read fails either because the secret is not there
 // or because that one version is not, and the two send a reader looking in
@@ -1649,7 +1658,11 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 		// without counting it as skipped. That matters only when a secret is
 		// about to be written to the root itself.
 		if !existing[rawNewRoot] && slices.ContainsFunc(tree, func(e SecretEntry) bool { return e.Path == rawOldRoot }) {
-			if _, err := v.Versions(rawNewRoot); err != nil && !IsNotFound(err) {
+			_, err := v.Versions(rawNewRoot)
+			//A deep copy wipes a deleted secret too, so for one of those the
+			// data read does not settle it.
+			settled := err == nil || IsNotFound(err) || (vaultkv.IsForbidden(err) && !opts.Deep && v.latestIsGone(rawNewRoot))
+			if !settled {
 				return fmt.Errorf("cannot %s without clobbering: `%s' could not be inspected: %w", verb, newRoot, err)
 			}
 		}

@@ -1052,15 +1052,21 @@ func (w *treeWorker) workMounts(_ secretTree) ([]secretTree, error) {
 }
 
 // workGetLatest reads the newest live version of a v2 secret in one
-// request. Anything but a clean read falls back to the metadata flow, so
-// what the walk reports for deleted, destroyed, empty-keyed, or
-// forbidden secrets does not change; only the all-alive common case is
-// answered in one request.
+// request. A secret whose newest version is not alive is settled by that
+// request too, when the walk leaves such secrets out. Anything else falls
+// back to the metadata flow, so what the walk reports for empty-keyed or
+// forbidden secrets does not change.
 func (w *treeWorker) workGetLatest(t secretTree) ([]secretTree, error) {
 	if t.MountVersion != 2 {
 		return w.workVersions(t)
 	}
 	s, meta, err := w.vault.readLatestWithMeta(t.Name)
+	//Vault answered, and says the newest version is not alive. That is all a
+	// walk leaving such secrets out needs to know, and the token may be refused
+	// the metadata that would say more.
+	if vaultkv.IsNotFound(err) && !w.opts.AllowDeletedSecrets {
+		return nil, nil
+	}
 	if err != nil {
 		return w.workVersions(t)
 	}
@@ -1103,6 +1109,14 @@ func (w *treeWorker) workVersions(t secretTree) ([]secretTree, error) {
 	// don't explode.
 	if err != nil {
 		if t.MountVersion == 2 && vaultkv.IsForbidden(err) {
+			//A walk that wants only secrets whose newest version is alive has
+			// not missed one if the data read finds nothing. It is asked only
+			// for the sake of the count, and a walk after the keys has already
+			// asked.
+			if w.opts.SkippedForbidden != nil && !w.opts.FetchKeys && !w.opts.FetchAllVersions &&
+				!w.opts.AllowDeletedSecrets && w.vault.latestIsGone(path) {
+				return nil, nil
+			}
 			w.opts.noteSkippedForbidden()
 			return nil, nil
 		}

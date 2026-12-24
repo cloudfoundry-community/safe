@@ -948,7 +948,7 @@ func (c *CLI) cmdX509Revoke(command string, args ...string) error {
 			if err != nil {
 				return nil, false, err
 			}
-			cert, err = s.X509(true)
+			cert, err = s.X509(false)
 			if err != nil {
 				return nil, false, err
 			}

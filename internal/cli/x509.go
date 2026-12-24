@@ -654,6 +654,7 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 		cert.Certificate.IPAddresses = ips
 		cert.Certificate.DNSNames = dns
 		cert.Certificate.EmailAddresses = email
+		cert.Certificate.URIs = nil
 	}
 
 	if opt.X509.Reissue.Subject != "" {
@@ -797,6 +798,7 @@ func (c *CLI) cmdX509Renew(command string, args ...string) error {
 		cert.Certificate.IPAddresses = ips
 		cert.Certificate.DNSNames = dns
 		cert.Certificate.EmailAddresses = email
+		cert.Certificate.URIs = nil
 	}
 
 	if opt.X509.Renew.Subject != "" {

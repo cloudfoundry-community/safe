@@ -567,11 +567,35 @@ type TreeCopyOpts struct {
 	Pad bool
 }
 
+// checkFitsMount returns an error if the mount dst is on cannot hold the
+// versions Copy would write there. A KV v1 mount keeps one live value per path:
+// each write replaces the last, and removing a deleted or destroyed version
+// afterward removes the only value there is.
+func (s SecretEntry) checkFitsMount(v *Vault, dst string, opts TreeCopyOpts) error {
+	mount, err := v.MountVersion(dst)
+	if err != nil {
+		return err
+	}
+	if mount != 1 || len(s.Versions) == 0 {
+		return nil
+	}
+
+	needsPadding := opts.Pad && s.Versions[0].Number > 1
+	if len(s.Versions) == 1 && !needsPadding && s.Versions[0].State == SecretStateAlive {
+		return nil
+	}
+	return fmt.Errorf("cannot write the version history of `%s' to `%s': that mount is KV version 1, which keeps a single live value and no history", s.Path, dst)
+}
+
 func (s SecretEntry) Copy(v *Vault, dst string, opts TreeCopyOpts) error {
 	// Every branch below mutates dst directly through the client, bypassing
 	// the Vault methods that would otherwise invalidate the cache; one
 	// invalidation on return covers all of them.
 	defer v.invalidateVersions(dst)
+
+	if err := s.checkFitsMount(v, dst, opts); err != nil {
+		return err
+	}
 
 	if opts.Clear {
 		err := v.Client().DestroyAll(dst)

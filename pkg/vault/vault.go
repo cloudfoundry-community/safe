@@ -1617,11 +1617,17 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 	for _, entry := range tree {
 		sources[entry.Path] = true
 	}
+	copyOpts := TreeCopyOpts{Clear: opts.Deep, Pad: opts.Deep}
 	for _, entry := range tree {
 		dst, _, _ := ParsePath(rerootedPath(entry.Path, oldRoot, newRoot))
 		if sources[dst] {
 			return fmt.Errorf("cannot recursively %s `%s' to `%s': `%s' would be written to `%s', which is itself one of the secrets to %s",
 				verb, oldRoot, newRoot, EncodePath(entry.Path, "", 0), EncodePath(dst, "", 0), verb)
+		}
+		//Copy checks this too, but by then other entries may already have
+		// been moved.
+		if err := entry.checkFitsMount(v, dst, copyOpts); err != nil {
+			return err
 		}
 	}
 
@@ -1629,7 +1635,7 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 	// the source deletes are contextless vaultkv requests.
 	err = parallel.EachLimit(context.Background(), tree, parallel.IOLimit(), func(_ context.Context, _ int, entry SecretEntry) error {
 		rawNewPath, _, _ := ParsePath(rerootedPath(entry.Path, oldRoot, newRoot))
-		if err := entry.Copy(v, rawNewPath, TreeCopyOpts{Clear: opts.Deep, Pad: opts.Deep}); err != nil {
+		if err := entry.Copy(v, rawNewPath, copyOpts); err != nil {
 			return err
 		}
 		// An entry the walk could not actually read carries no versions.

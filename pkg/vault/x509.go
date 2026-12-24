@@ -12,11 +12,13 @@ import (
 	"crypto/sha1" // #nosec G505 - SHA1 used for certificate fingerprint calculation per RFC standard
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"fmt"
 	"math/big"
 	"net"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1197,12 +1199,55 @@ func (ca *X509) SignWithSerial(x *X509, ttl time.Duration, serial *big.Int) erro
 	}
 
 	x.Certificate.AuthorityKeyId = ca.getKeyID()
+	x.carryExtensions()
 	raw, err := x509.CreateCertificate(rand.Reader, x.Certificate, ca.Certificate, x.PrivateKey.Public(), ca.PrivateKey)
 	if err != nil {
 		return err
 	}
 	x.Certificate.Raw = raw
 	return nil
+}
+
+// extensionsNotCarried are the extensions a certificate does not take along
+// when it is signed again.
+var extensionsNotCarried = []asn1.ObjectIdentifier{
+	//Written by Go from the fields of the certificate.
+	{2, 5, 29, 14},              // subject key identifier
+	{2, 5, 29, 15},              // key usage
+	{2, 5, 29, 17},              // subject alternative name
+	{2, 5, 29, 19},              // basic constraints
+	{2, 5, 29, 30},              // name constraints
+	{2, 5, 29, 31},              // CRL distribution points
+	{2, 5, 29, 32},              // certificate policies
+	{2, 5, 29, 35},              // authority key identifier
+	{2, 5, 29, 37},              // extended key usage
+	{1, 3, 6, 1, 5, 5, 7, 1, 1}, // authority information access
+
+	//True only of the key or the signature the certificate had.
+	{2, 5, 29, 16},                     // private key usage period
+	{2, 5, 29, 72},                     // alternative public key
+	{2, 5, 29, 73},                     // alternative signature algorithm
+	{2, 5, 29, 74},                     // alternative signature
+	{1, 3, 6, 1, 4, 1, 11129, 2, 4, 2}, // signed certificate timestamps
+	{1, 3, 6, 1, 4, 1, 11129, 2, 4, 3}, // precertificate poison
+	{1, 3, 6, 1, 4, 1, 311, 21, 1},     // Microsoft CA version
+	{1, 3, 6, 1, 4, 1, 311, 21, 2},     // Microsoft previous CA certificate hash
+}
+
+// carryExtensions has the extensions Go knows nothing about, such as OCSP
+// must-staple, written into the next certificate signed from x. Go parses them
+// into Extensions and, on its own, leaves them out of what it creates. Each
+// goes in once, however many times x is signed.
+func (x *X509) carryExtensions() {
+	for _, ext := range x.Certificate.Extensions {
+		if slices.ContainsFunc(extensionsNotCarried, ext.Id.Equal) {
+			continue
+		}
+		if slices.ContainsFunc(x.Certificate.ExtraExtensions, func(e pkix.Extension) bool { return e.Id.Equal(ext.Id) }) {
+			continue
+		}
+		x.Certificate.ExtraExtensions = append(x.Certificate.ExtraExtensions, ext)
+	}
 }
 
 // subjectKeyID returns the identifier for the key x is about to be certified

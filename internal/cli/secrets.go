@@ -548,7 +548,11 @@ func (c *CLI) cmdTree(command string, args ...string) error {
 		if err != nil {
 			return err
 		}
-		lines := strings.Split(secrets.Draw(root, fmt.CanColorize(os.Stdout), !opt.Tree.HideLeaves), "\n")
+		drawn := secrets.Draw(root, fmt.CanColorize(os.Stdout), !opt.Tree.HideLeaves)
+		if drawn == "" && len(args) > 1 {
+			continue // Nothing alive under this one, so no lines to join to the rest
+		}
+		lines := strings.Split(drawn, "\n")
 		if i > 0 {
 			lines = lines[1:] // Drop root '.' from subsequent paths
 		}

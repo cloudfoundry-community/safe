@@ -276,14 +276,17 @@ func (c *CLI) cmdCurl(command string, args ...string) error {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(os.Stdout, "%s\n", string(b))
-
+		if err := writeStdout(string(b) + "\n"); err != nil {
+			return err
+		}
 	} else {
 		dump, err := httputil.DumpResponse(res, true)
 		if err != nil {
 			return fmt.Errorf("could not read the response to %s %s: %w", method, url, err)
 		}
-		_, _ = fmt.Fprintf(os.Stdout, "%s\n", dump)
+		if err := writeStdout(string(dump) + "\n"); err != nil {
+			return err
+		}
 	}
 
 	//A request the Vault refused left safe exiting 0, so a script asking for

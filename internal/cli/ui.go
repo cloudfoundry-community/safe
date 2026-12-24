@@ -29,6 +29,17 @@ func readsFromFile(arg string) bool {
 	return err == nil && !info.IsDir()
 }
 
+// writeStdout prints s, the data a command was asked for, as it is. The ansi
+// package takes color codes out of what it prints to anything but a terminal,
+// whether they came from the format or from the data. A write that fails is
+// returned, because the caller is left with less than it asked for.
+func writeStdout(s string) error {
+	if _, err := io.WriteString(os.Stdout, s); err != nil {
+		return fmt.Errorf("could not write to standard output: %w", err)
+	}
+	return nil
+}
+
 func parseKeyVal(key string, quiet bool) (string, string, bool, error) {
 	if strings.Contains(key, "=") && !readsFromFile(key) {
 		l := strings.SplitN(key, "=", 2)

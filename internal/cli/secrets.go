@@ -193,24 +193,23 @@ func (c *CLI) cmdGet(command string, args ...string) error {
 		}
 
 		if opt.Get.KeysOnly {
-			keys := s.Keys()
-			for _, key := range keys {
-				_, _ = fmt.Printf("%s\n", key)
+			var out strings.Builder
+			for _, key := range s.Keys() {
+				out.WriteString(key + "\n")
 			}
+			return writeStdout(out.String())
 		} else if _, key, _ := vault.ParsePath(args[0]); key != "" {
 			value, err := s.SingleValue()
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Printf("%s\n", value)
-		} else {
-			doc, err := s.YAML()
-			if err != nil {
-				return fmt.Errorf("%s: %w", args[0], err)
-			}
-			_, _ = fmt.Printf("--- # %s\n%s\n", args[0], doc)
+			return writeStdout(value + "\n")
 		}
-		return nil
+		doc, err := s.YAML()
+		if err != nil {
+			return fmt.Errorf("%s: %w", args[0], err)
+		}
+		return writeStdout("--- # " + args[0] + "\n" + doc + "\n")
 	}
 
 	// Read every path concurrently, then aggregate sequentially so the
@@ -279,7 +278,8 @@ func (c *CLI) cmdGet(command string, args ...string) error {
 	}
 
 	// Now that we've collected/collated all the data, format and print it
-	_, _ = fmt.Printf("---\n")
+	var out strings.Builder
+	out.WriteString("---\n")
 	if opt.Get.KeysOnly {
 		printedPaths := make(map[string]bool, 0)
 		for _, path := range args {
@@ -294,7 +294,7 @@ func (c *CLI) cmdGet(command string, args ...string) error {
 				if err != nil {
 					return fmt.Errorf("failed to marshal output: %w", err)
 				}
-				_, _ = fmt.Printf("%s", string(yml))
+				out.Write(yml)
 			} else {
 				foundKeys := reflect.ValueOf(result).MapKeys()
 				strKeys := make([]string, len(foundKeys))
@@ -306,7 +306,7 @@ func (c *CLI) cmdGet(command string, args ...string) error {
 				if err != nil {
 					return fmt.Errorf("failed to marshal output: %w", err)
 				}
-				_, _ = fmt.Printf("%s\n", string(yml))
+				out.WriteString(string(yml) + "\n")
 			}
 		}
 	} else {
@@ -314,9 +314,9 @@ func (c *CLI) cmdGet(command string, args ...string) error {
 		if err != nil {
 			return fmt.Errorf("failed to marshal output: %w", err)
 		}
-		_, _ = fmt.Printf("%s\n", string(yml))
+		out.WriteString(string(yml) + "\n")
 	}
-	return nil
+	return writeStdout(out.String())
 }
 
 func (c *CLI) cmdVersions(command string, args ...string) error {
@@ -1088,7 +1088,9 @@ func (c *CLI) cmdExport(command string, args ...string) error {
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Printf("%s\n", string(b))
+	if err := writeStdout(string(b) + "\n"); err != nil {
+		return err
+	}
 
 	//What could be read is worth having, so it is printed either way.
 	if n := unreadable.Load(); n > 0 {

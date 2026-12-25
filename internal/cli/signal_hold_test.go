@@ -17,6 +17,9 @@ import (
 func waitAMinute() time.Duration { return time.Minute }
 
 func TestSignalHoldGivesUpAtItsLimit(t *testing.T) {
+	var before os.Signal
+	setSignalTeardown(func(sig os.Signal) { before = sig })
+	t.Cleanup(func() { setSignalTeardown(nil) })
 	h := holdSignals("The keys may have changed.", func() time.Duration { return 20 * time.Millisecond })
 	defer h.release()
 
@@ -25,6 +28,9 @@ func TestSignalHoldGivesUpAtItsLimit(t *testing.T) {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr does not say %q:\n%s", want, stderr)
 		}
+	}
+	if before != syscall.SIGTERM {
+		t.Errorf("the teardown from before got %v, want SIGTERM", before)
 	}
 }
 

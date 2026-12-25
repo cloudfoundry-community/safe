@@ -232,3 +232,69 @@ vaults:
 		t.Errorf("the previously-current target was not left intact")
 	}
 }
+
+// awaitTrue waits for cond, and fails the test if safe local exits first.
+func awaitTrue(t *testing.T, p *localProc, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); !cond(); {
+		if _, exited := p.waitExit(10 * time.Millisecond); exited {
+			t.Fatalf("safe local exited before %s:\n%s", what, p.output.String())
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting until %s:\n%s", what, p.output.String())
+		}
+	}
+}
+
+// The storage outlives the server, so a signal that comes in while the engine
+// initializes it must not end safe before the seal key is shown. The teardown
+// follows after that, as for any other signal.
+func TestLocalSignalDuringInitShowsTheSealKeyFirst(t *testing.T) {
+	installFakeLocalVault(t)
+	hold := t.TempDir()
+	t.Setenv("SAFE_FAKE_VAULT_HOLD_INIT", hold)
+	home := t.TempDir()
+	port := freePort(t)
+	p := startSafeLocalWith(t, home, "signal-init", "",
+		"local", "--engine", "vault", "--as", "signal-init", "--file", filepath.Join(home, "db"), "--port", fmt.Sprintf("%d", port))
+
+	awaitTrue(t, p, "the storage was initialized", func() bool {
+		_, err := os.Stat(filepath.Join(hold, "dealt"))
+		return err == nil
+	})
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("delivering SIGTERM: %v", err)
+	}
+	awaitTrue(t, p, "it said that it is waiting", func() bool {
+		return strings.Contains(p.output.String(), "waiting for the Vault")
+	})
+	if err := os.WriteFile(filepath.Join(hold, "release"), nil, 0600); err != nil {
+		t.Fatalf("releasing the answer: %v", err)
+	}
+	if _, ok := p.waitExit(15 * time.Second); !ok {
+		t.Fatalf("safe local did not exit after SIGTERM:\n%s", p.output.String())
+	}
+
+	if code := p.cmd.ProcessState.ExitCode(); code != 1 {
+		t.Errorf("safe local exited %d, want 1", code)
+	}
+	if n := strings.Count(p.output.String(), localSealKeyLine); n != 1 {
+		t.Errorf("the seal key was shown %d times, want once:\n%s", n, p.output.String())
+	}
+	if !strings.Contains(p.output.String(), "shutting down") {
+		t.Errorf("expected a shutdown notice, got:\n%s", p.output.String())
+	}
+	assertPortQuiet(t, port)
+	if cfg, ok := readSafercAt(t, home); ok {
+		if _, found := cfg.Vaults["signal-init"]; found {
+			t.Error("the temporary target is still in ~/.saferc")
+		}
+	}
+	leftovers, err := filepath.Glob(filepath.Join(p.tmpDir, "kazoo*"))
+	if err != nil {
+		t.Fatalf("glob: %v", err)
+	}
+	if len(leftovers) > 0 {
+		t.Errorf("temp config files leaked: %v", leftovers)
+	}
+}

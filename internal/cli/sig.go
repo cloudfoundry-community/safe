@@ -18,9 +18,9 @@ import (
 // SIGTERM/SIGQUIT/SIGHUP reach its own cleanup -- killing the child engine,
 // removing its temp config, and restoring the previous target -- and `safe
 // rekey` uses it to cancel the rekey on the server, or to wait for the new keys
-// if it is too late for that. `safe init` waits for its keys in the same way;
-// see signalHold. Only one command runs at a time in this process, so a single
-// package-level slot is enough.
+// if it is too late for that. `safe init` and `safe local` wait for the keys of
+// a new Vault in the same way; see signalHold. Only one command runs at a time
+// in this process, so a single package-level slot is enough.
 var (
 	signalTeardownMu sync.Mutex
 	signalTeardownFn func(os.Signal)
@@ -108,6 +108,9 @@ func (h *signalHold) wait(sig os.Signal) {
 		time.Sleep(signalExitGrace)
 	case <-timeout.C:
 		_, _ = ansi.Fprintf(os.Stderr, "@R{!! The Vault did not answer within %s.}\n@R{!! %s}\n", limit, h.uncertain)
+		if h.previous != nil {
+			h.previous(sig)
+		}
 	}
 }
 

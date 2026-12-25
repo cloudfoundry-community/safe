@@ -112,7 +112,9 @@ var fakeRootTokenPolicies = map[string][]string{
 // selects a failure the real Vault could produce at that point. When
 // SAFE_FAKE_VAULT_GENROOT_LOG names a file, every request to a
 // sys/generate-root endpoint appends a line to it, so a test can prove safe
-// never went near that API.
+// never went near that API. When SAFE_FAKE_VAULT_HOLD_INIT names a directory,
+// the answer to init is kept back until it holds a file named release, and a
+// file named dealt appears there once init is done.
 func TestFakeLocalVaultHelper(t *testing.T) {
 	if os.Getenv("SAFE_FAKE_VAULT_HELPER") != "1" {
 		t.Skip("helper process body, not a test")
@@ -153,6 +155,15 @@ func TestFakeLocalVaultHelper(t *testing.T) {
 			mu.Lock()
 			initialized = true
 			mu.Unlock()
+			if dir := os.Getenv("SAFE_FAKE_VAULT_HOLD_INIT"); dir != "" {
+				_ = os.WriteFile(filepath.Join(dir, "dealt"), nil, 0o600)
+				for {
+					if _, serr := os.Stat(filepath.Join(dir, "release")); serr == nil {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
 			_, _ = w.Write([]byte(`{"keys":["local-seal-key"],"keys_base64":["local-seal-key"],"root_token":"local-root-token"}`))
 
 		case r.URL.Path == "/v1/sys/unseal" && r.Method == http.MethodPut:

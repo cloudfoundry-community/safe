@@ -635,6 +635,10 @@ func (c *CLI) cmdLocal(command string, args ...string) error {
 
 	token := ""
 	if len(keys) == 0 {
+		var hold *signalHold
+		if !opt.Local.Memory {
+			hold = holdSignals(initUncertain, initWait)
+		}
 		keys, token, err = v.Init(1, 1)
 		if err != nil {
 			die(fmt.Errorf("Unable to initialize the new (temporary) %s server: %w", engine.Title(), err))
@@ -645,6 +649,9 @@ func (c *CLI) cmdLocal(command string, args ...string) error {
 			// and --quiet does not apply to it.
 			showSealKey(keys[0])
 			sealKeyShown = true
+		}
+		if hold.release() != nil {
+			die(nil)
 		}
 	}
 

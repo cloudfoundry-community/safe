@@ -1747,9 +1747,22 @@ func (v *Vault) Move(oldpath, newpath string, opts MoveCopyOpts) error {
 	oldpath = Canonicalize(oldpath)
 	newpath = Canonicalize(newpath)
 
-	//The delete that finishes a move would remove what the copy just wrote.
+	//The delete that finishes a move would remove what the copy just wrote,
+	// unless it names the version it is to remove. KV v1 keeps one value, so a
+	// version named there is that same value.
+	forward := false
 	if sameSecretOrKey(oldpath, newpath) {
-		return fmt.Errorf("cannot move `%s' to `%s': they are the same", oldpath, newpath)
+		secret, key, version := ParsePath(oldpath)
+		if key == "" && version != 0 {
+			mountVersion, err := v.MountVersion(secret)
+			if err != nil {
+				return err
+			}
+			forward = mountVersion == 2
+		}
+		if !forward {
+			return fmt.Errorf("cannot move `%s' to `%s': they are the same", oldpath, newpath)
+		}
 	}
 
 	err := v.canSemanticallyDelete(oldpath)
@@ -1779,6 +1792,11 @@ func (v *Vault) Move(oldpath, newpath string, opts MoveCopyOpts) error {
 		}
 	} else {
 		err = v.Delete(oldpath, DeleteOpts{})
+		//The mount keeps only so many versions, and the write may have pushed
+		// out the one it came from.
+		if forward && IsNotFound(err) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

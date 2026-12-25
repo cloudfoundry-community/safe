@@ -1141,6 +1141,9 @@ A move is a copy followed by a delete of the source, so it can only be asked
 for where the delete half of it is possible. Moving one key off an older
 version is not: that version cannot be rewritten to leave the key out. Use
 safe copy where the source is to stay as it is.
+
+Moving an older version onto its own secret, as in safe move secret/x^1 secret/x,
+makes it the latest version and deletes it where it was.
 `}, c.cmdMove)
 
 	r.Dispatch("copy", &Help{

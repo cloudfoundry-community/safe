@@ -41,7 +41,18 @@ func writeStdout(s string) error {
 }
 
 func parseKeyVal(key string, quiet bool) (string, string, bool, error) {
-	if strings.Contains(key, "=") && !readsFromFile(key) {
+	hasValue := strings.Contains(key, "=") && !readsFromFile(key)
+	separator := "@"
+	if hasValue {
+		separator = "="
+	}
+	// Checked before standard input is read or anything is printed. %q writes
+	// the bytes that are not text as escapes.
+	if name, _, _ := strings.Cut(key, separator); !utf8.ValidString(name) {
+		return name, "", true, fmt.Errorf("cannot store %q: this key name is not valid UTF-8 text, and Vault would keep it under another name", name)
+	}
+
+	if hasValue {
 		l := strings.SplitN(key, "=", 2)
 		if l[1] == "" {
 			return l[0], "", false, nil

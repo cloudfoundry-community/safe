@@ -1684,9 +1684,12 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 		}
 	}
 
-	//The entries below run in parallel and in no particular order, so a
-	// secret written where another entry has its source would be overwriting
-	// data that entry still has to delete, and then be deleted by it.
+	//The entries below run in parallel and in no particular order, so in a move
+	// a secret written where another entry has its source would be overwriting
+	// data that entry still has to delete, and then be deleted by it. A copy
+	// deletes no source, and the walk has already read everything it writes,
+	// unless it is a deep one that was told to leave deleted versions unread.
+	overlapLosesData := move || (opts.Deep && !opts.DeletedVersions)
 	sources := make(map[string]bool, len(tree))
 	for _, entry := range tree {
 		sources[entry.Path] = true
@@ -1694,7 +1697,7 @@ func (v *Vault) MoveCopyTree(oldRoot, newRoot string, move bool, opts MoveCopyOp
 	copyOpts := TreeCopyOpts{Clear: opts.Deep, Pad: opts.Deep}
 	for _, entry := range tree {
 		dst := rerootedPath(entry.Path, rawOldRoot, rawNewRoot)
-		if sources[dst] {
+		if overlapLosesData && sources[dst] {
 			return fmt.Errorf("cannot recursively %s `%s' to `%s': `%s' would be written to `%s', which is itself one of the secrets to %s",
 				verb, oldRoot, newRoot, EncodePath(entry.Path, "", 0), EncodePath(dst, "", 0), verb)
 		}

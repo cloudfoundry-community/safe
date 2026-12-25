@@ -1314,17 +1314,18 @@ func (c *CLI) cmdRekey(command string, args ...string) error {
 			_, _ = fmt.Printf("Unseal key %d: @y{%s}\n", i+1, key)
 		}
 	}
-	if sig := hold.release(); sig != nil {
-		if opt.Rekey.Persist {
-			return fmt.Errorf("interrupted by a signal (%s) after the rekey completed: the new unseal keys were shown, but not saved to secret/vault/seal/keys", sig)
-		}
-		return fmt.Errorf("interrupted by a signal (%s) after the rekey completed: the new unseal keys were shown", sig)
-	}
 
+	// Saved before a signal may end safe. The one that a closed terminal sends
+	// leaves nobody to read the keys shown above.
+	saved := ""
 	if opt.Rekey.Persist {
 		if err := v.SaveSealKeys(keys); err != nil {
 			return fmt.Errorf("failed to save seal keys: %w", err)
 		}
+		saved = " and saved to secret/vault/seal/keys"
+	}
+	if sig := hold.release(); sig != nil {
+		return fmt.Errorf("interrupted by a signal (%s) after the rekey completed: the new unseal keys were shown%s", sig, saved)
 	}
 
 	return nil

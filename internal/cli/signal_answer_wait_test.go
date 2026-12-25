@@ -149,8 +149,12 @@ func TestSignalDuringTheLastRekeyKeyStillShowsTheNewKeys(t *testing.T) {
 	if strings.Contains(stderr, "canceled") {
 		t.Errorf("safe claims a cancel after the rekey completed:\n%s", stderr)
 	}
-	if !strings.Contains(stderr, "secret/vault/seal/keys") {
-		t.Errorf("safe does not say that the saved keys are out of date:\n%s", stderr)
+	saved := fake.kv.get("secret/vault/seal/keys")
+	if saved["key1"] != "new-key-one" || saved["key2"] != "new-key-two" {
+		t.Errorf("the saved seal keys are %v, want the new ones", saved)
+	}
+	if !strings.Contains(stderr, "shown and saved to secret/vault/seal/keys") {
+		t.Errorf("safe does not say that it saved the new keys:\n%s", stderr)
 	}
 }
 

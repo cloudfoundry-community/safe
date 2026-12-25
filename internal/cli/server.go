@@ -1008,17 +1008,18 @@ func (c *CLI) cmdUnseal(command string, args ...string) error {
 		return nil
 	}
 
-	if err := v.SetURL(addrs[0]); err != nil {
-		return err
+	// Every node wants the same number of keys, so the first one that answers
+	// will do. One that does not is no reason to leave the others sealed.
+	var nkeys int
+	var errs []error
+	for _, addr := range addrs {
+		if nkeys, err = unsealThreshold(v, addr); err == nil {
+			break
+		}
+		errs = append(errs, err)
 	}
-	// A Vault that was never initialized counts as sealed, but it has no keys
-	// to ask for. Any other health error is left to the calls below.
-	if vaultkv.IsUninitialized(v.Client().Client.Health(true)) {
-		return fmt.Errorf("the Vault at %s is not initialized; run `safe init' to initialize it", addrs[0])
-	}
-	nkeys, err := v.SealKeys()
 	if err != nil {
-		return err
+		return errors.Join(errs...)
 	}
 
 	_, _ = fmt.Printf("You need %d key(s) to unseal the vaults.\n\n", nkeys)
@@ -1032,18 +1033,36 @@ func (c *CLI) cmdUnseal(command string, args ...string) error {
 		keys[i] = key
 	}
 
+	errs = nil
 	for _, addr := range addrs {
 		_, _ = fmt.Printf("unsealing @G{%s}...\n", addr)
-		if err := v.SetURL(addr); err != nil {
-			return err
+		err := v.SetURL(addr)
+		if err == nil {
+			err = v.Unseal(keys)
 		}
-		err = v.Unseal(keys)
 		if err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("could not unseal %s: %w", addr, err))
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
+}
+
+// unsealThreshold returns how many keys it takes to unseal the Vault at addr.
+func unsealThreshold(v *vault.Vault, addr string) (int, error) {
+	if err := v.SetURL(addr); err != nil {
+		return 0, fmt.Errorf("could not unseal %s: %w", addr, err)
+	}
+	// A Vault that was never initialized counts as sealed, but it has no keys
+	// to ask for. Any other health error is left to the call below.
+	if vaultkv.IsUninitialized(v.Client().Client.Health(true)) {
+		return 0, fmt.Errorf("the Vault at %s is not initialized; run `safe init' to initialize it", addr)
+	}
+	nkeys, err := v.SealKeys()
+	if err != nil {
+		return 0, fmt.Errorf("could not unseal %s: %w", addr, err)
+	}
+	return nkeys, nil
 }
 
 func (c *CLI) cmdSeal(command string, args ...string) error {

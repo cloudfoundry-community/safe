@@ -23,6 +23,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/cryptobyte"
+	cryptobyte_asn1 "golang.org/x/crypto/cryptobyte/asn1"
+
 	"github.com/cloudfoundry-community/safe/internal/parallel"
 )
 
@@ -1214,7 +1217,6 @@ var extensionsNotCarried = []asn1.ObjectIdentifier{
 	//Written by Go from the fields of the certificate.
 	{2, 5, 29, 14},              // subject key identifier
 	{2, 5, 29, 15},              // key usage
-	{2, 5, 29, 17},              // subject alternative name
 	{2, 5, 29, 19},              // basic constraints
 	{2, 5, 29, 31},              // CRL distribution points
 	{2, 5, 29, 32},              // certificate policies
@@ -1242,9 +1244,14 @@ var extensionsNotCarried = []asn1.ObjectIdentifier{
 // fields cover only some kinds of names, and a CA must not lose the others,
 // which limit what it may issue. Go does not write its own version of an
 // extension that is given to it whole, so the original goes in as it was.
+// Alternative names go the same way when some are of a kind Go has no field
+// for; SetNames is how to replace those.
 func (x *X509) carryExtensions() {
 	for _, ext := range x.Certificate.Extensions {
 		if slices.ContainsFunc(extensionsNotCarried, ext.Id.Equal) {
+			continue
+		}
+		if ext.Id.Equal(subjectAltName) && len(otherNameKinds(ext.Value)) == 0 {
 			continue
 		}
 		if slices.ContainsFunc(x.Certificate.ExtraExtensions, func(e pkix.Extension) bool { return e.Id.Equal(ext.Id) }) {
@@ -1252,6 +1259,68 @@ func (x *X509) carryExtensions() {
 		}
 		x.Certificate.ExtraExtensions = append(x.Certificate.ExtraExtensions, ext)
 	}
+}
+
+var subjectAltName = asn1.ObjectIdentifier{2, 5, 29, 17}
+
+// SetNames makes names all the alternative names x is to have when it is
+// signed again. Those of a kind that cannot be given here go along with the
+// rest, and what kinds they were is returned.
+func (x *X509) SetNames(names []string) (dropped []string) {
+	c := x.Certificate
+	c.IPAddresses, c.DNSNames, c.EmailAddresses = CategorizeSANs(names)
+	c.URIs = nil
+	for _, ext := range c.Extensions {
+		if ext.Id.Equal(subjectAltName) {
+			dropped = append(dropped, otherNameKinds(ext.Value)...)
+		}
+	}
+	x.dropExtension(subjectAltName)
+	return dropped
+}
+
+// dropExtension leaves the extension id out of what x takes along when it is
+// signed again. The list is replaced rather than changed, since a copy of the
+// certificate may share it.
+func (x *X509) dropExtension(id asn1.ObjectIdentifier) {
+	x.Certificate.Extensions = slices.DeleteFunc(slices.Clone(x.Certificate.Extensions),
+		func(e pkix.Extension) bool { return e.Id.Equal(id) })
+}
+
+// generalNameKinds are the kinds of names RFC 5280 defines, by their tag.
+var generalNameKinds = []string{
+	"otherName", "rfc822Name", "dNSName", "x400Address", "directoryName",
+	"ediPartyName", "uniformResourceIdentifier", "iPAddress", "registeredID",
+}
+
+// otherNameKinds returns the kinds of names in the value of an alternative
+// name extension that Go has no field for, each once.
+func otherNameKinds(value []byte) []string {
+	var kinds []string
+	der := cryptobyte.String(value)
+	if !der.ReadASN1(&der, cryptobyte_asn1.SEQUENCE) {
+		return nil
+	}
+	for !der.Empty() {
+		var name cryptobyte.String
+		var tag cryptobyte_asn1.Tag
+		if !der.ReadAnyASN1(&name, &tag) {
+			break
+		}
+		switch tag {
+		case cryptobyte_asn1.Tag(1).ContextSpecific(), cryptobyte_asn1.Tag(2).ContextSpecific(),
+			cryptobyte_asn1.Tag(6).ContextSpecific(), cryptobyte_asn1.Tag(7).ContextSpecific():
+			continue
+		}
+		kind := fmt.Sprintf("unknown (tag %d)", tag&0x1f)
+		if number := int(tag & 0x1f); number < len(generalNameKinds) {
+			kind = generalNameKinds[number]
+		}
+		if !slices.Contains(kinds, kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
 }
 
 // subjectKeyID returns the identifier for the key x is about to be certified

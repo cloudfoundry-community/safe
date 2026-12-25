@@ -876,6 +876,17 @@ func sameCertificate(a, b *vault.X509) bool {
 	return ok && key.Equal(b.PrivateKey.Public()) && bytes.Equal(a.Certificate.Raw, b.Certificate.Raw)
 }
 
+// replaceNames gives cert, the certificate at path, the names from --name in
+// the place of the ones it has. Some of those may be of a kind that --name has
+// no way to give, and losing them is worth a word on standard error.
+func replaceNames(cert *vault.X509, names []string, path string) {
+	if dropped := cert.SetNames(uniq(names)); len(dropped) > 0 {
+		_, _ = fmt.Fprintf(os.Stderr,
+			"@Y{!!} --name replaces every alternative name of @C{%s}, and drops the ones of kinds safe cannot set: %s\n",
+			path, strings.Join(dropped, ", "))
+	}
+}
+
 func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 	opt := c.opt
 	r := c.r
@@ -981,11 +992,7 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 	}
 
 	if len(opt.X509.Reissue.Name) > 0 {
-		ips, dns, email := vault.CategorizeSANs(uniq(opt.X509.Reissue.Name))
-		cert.Certificate.IPAddresses = ips
-		cert.Certificate.DNSNames = dns
-		cert.Certificate.EmailAddresses = email
-		cert.Certificate.URIs = nil
+		replaceNames(cert, opt.X509.Reissue.Name, args[0])
 	}
 
 	if opt.X509.Reissue.Subject != "" {
@@ -1071,11 +1078,7 @@ func (c *CLI) cmdX509Renew(command string, args ...string) error {
 	}
 
 	if len(opt.X509.Renew.Name) > 0 {
-		ips, dns, email := vault.CategorizeSANs(uniq(opt.X509.Renew.Name))
-		cert.Certificate.IPAddresses = ips
-		cert.Certificate.DNSNames = dns
-		cert.Certificate.EmailAddresses = email
-		cert.Certificate.URIs = nil
+		replaceNames(cert, opt.X509.Renew.Name, args[0])
 	}
 
 	if opt.X509.Renew.Subject != "" {

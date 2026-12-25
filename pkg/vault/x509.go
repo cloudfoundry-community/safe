@@ -1216,7 +1216,6 @@ var extensionsNotCarried = []asn1.ObjectIdentifier{
 	{2, 5, 29, 15},              // key usage
 	{2, 5, 29, 17},              // subject alternative name
 	{2, 5, 29, 19},              // basic constraints
-	{2, 5, 29, 30},              // name constraints
 	{2, 5, 29, 31},              // CRL distribution points
 	{2, 5, 29, 32},              // certificate policies
 	{2, 5, 29, 35},              // authority key identifier
@@ -1238,6 +1237,11 @@ var extensionsNotCarried = []asn1.ObjectIdentifier{
 // must-staple, written into the next certificate signed from x. Go parses them
 // into Extensions and, on its own, leaves them out of what it creates. Each
 // goes in once, however many times x is signed.
+//
+// Name constraints are among them, although Go does have fields for those. The
+// fields cover only some kinds of names, and a CA must not lose the others,
+// which limit what it may issue. Go does not write its own version of an
+// extension that is given to it whole, so the original goes in as it was.
 func (x *X509) carryExtensions() {
 	for _, ext := range x.Certificate.Extensions {
 		if slices.ContainsFunc(extensionsNotCarried, ext.Id.Equal) {

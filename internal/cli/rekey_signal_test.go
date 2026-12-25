@@ -41,7 +41,9 @@ func TestSignalsCancelARekeyInProgress(t *testing.T) {
 				case http.MethodDelete:
 					cancels.Add(1)
 				case http.MethodGet:
-					started <- struct{}{}
+					if fake.openNonce() != "" {
+						started <- struct{}{}
+					}
 				}
 			}))
 			t.Cleanup(srv.Close)
@@ -78,9 +80,12 @@ func TestSignalsCancelARekeyInProgress(t *testing.T) {
 			if code := cmd.ProcessState.ExitCode(); code != 1 {
 				t.Errorf("safe exited %d on %s, want 1", code, name)
 			}
-			// One cancel clears the way at the start; the other is ours.
-			if n := cancels.Load(); n != 2 {
-				t.Errorf("the server saw %d rekey cancels, want 2", n)
+			// Nothing was open at the start, so the only cancel is ours.
+			if n := cancels.Load(); n != 1 {
+				t.Errorf("the server saw %d rekey cancels, want 1", n)
+			}
+			if nonce := fake.openNonce(); nonce != "" {
+				t.Errorf("rekey %s is still open on the server", nonce)
 			}
 			if !strings.Contains(output.String(), "rekey canceled successfully") {
 				t.Errorf("expected the cancel reported, got:\n%s", output.String())

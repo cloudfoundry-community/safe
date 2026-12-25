@@ -744,6 +744,15 @@ func (f *fakeVault) handleSys(w http.ResponseWriter, r *http.Request) {
 		writeJSON(f.sealStateJSON())
 
 	case p == "/v1/sys/rekey/init" && r.Method == http.MethodDelete:
+		// A rekey in progress is canceled only for a request that names it.
+		var body struct {
+			Nonce string `json:"nonce"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if f.rekeyActive && body.Nonce != f.rekeyNonce {
+			jsonErr(w, http.StatusBadRequest, "failed to cancel rekey: invalid request")
+			return
+		}
 		f.rekeyActive = false
 		f.rekeyProgress = 0
 		w.WriteHeader(http.StatusNoContent)

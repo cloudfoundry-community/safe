@@ -29,6 +29,8 @@ type fakeRekeyVault struct {
 	required int
 	//newKeys is what the completed rekey hands back.
 	newKeys []string
+	//nonce names the rekey in progress, and is empty when there is none.
+	nonce string
 	//startBody is the decoded body of the PUT that started the rekey.
 	startBody map[string]any
 	//failCancel makes the initial rekey-cancel request fail.
@@ -54,23 +56,36 @@ func (f *fakeRekeyVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"errors":["cancel refused"]}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{}`))
+		var body struct {
+			Nonce string `json:"nonce"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.nonce != "" && body.Nonce != f.nonce {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"errors":["failed to cancel rekey: invalid request"]}`))
+			return
+		}
+		f.nonce = ""
+		w.WriteHeader(http.StatusNoContent)
 
 	case r.URL.Path == "/v1/sys/rekey/init" && r.Method == http.MethodPut:
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
 		f.startBody = body
+		f.nonce = "test-nonce"
 		f.mu.Unlock()
 		_, _ = w.Write([]byte(`{}`))
 
 	case r.URL.Path == "/v1/sys/rekey/init" && r.Method == http.MethodGet:
 		f.mu.Lock()
-		required := f.required
+		required, nonce := f.required, f.nonce
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"started":  true,
-			"nonce":    "test-nonce",
+			"started":  nonce != "",
+			"nonce":    nonce,
 			"t":        1,
 			"n":        1,
 			"progress": 0,
@@ -80,6 +95,7 @@ func (f *fakeRekeyVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/sys/rekey/update" && r.Method == http.MethodPut:
 		f.mu.Lock()
 		keys := append([]string(nil), f.newKeys...)
+		f.nonce = ""
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"complete":    true,
@@ -95,6 +111,14 @@ func (f *fakeRekeyVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.kv.ServeHTTP(w, r)
 	}
+}
+
+// openNonce returns the nonce of the rekey in progress, or nothing if there is
+// none.
+func (f *fakeRekeyVault) openNonce() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.nonce
 }
 
 // rekeyStart returns the recorded body of the PUT that began the rekey.
@@ -222,6 +246,7 @@ func TestCmdRekey_CancelFailureSurfaces(t *testing.T) {
 	f := newRekeyFake(t, []string{"new-key-one"})
 	f.mu.Lock()
 	f.failCancel = true
+	f.nonce = "left-over-nonce"
 	f.mu.Unlock()
 	c := rekeyCLI(t)
 	c.opt.Rekey.NKeys = 1

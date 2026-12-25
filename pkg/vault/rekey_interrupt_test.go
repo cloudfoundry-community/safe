@@ -1,40 +1,103 @@
 package vault
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cloudfoundry-community/safe/pkg/prompt"
 )
 
-// newRekeyServer starts a server that accepts a rekey needing one key. It
-// counts the cancels it is sent, and once hang is set it leaves them
-// unanswered until the test is over.
-func newRekeyServer(t *testing.T) (v *Vault, cancels *atomic.Int32, hang *atomic.Bool) {
+// rekeyServer is a server that takes a rekey needing one key, and refuses to
+// cancel it for a request that does not carry its nonce.
+type rekeyServer struct {
+	mu       sync.Mutex
+	nonce    string   // of the rekey in progress, or empty
+	starts   int      // how many rekeys were started
+	canceled []string // the nonce of each rekey canceled
+
+	// hang leaves every request unanswered until the test is over.
+	hang bool
+	// onStart, if set, runs before the request to start a rekey is answered.
+	onStart func()
+}
+
+func (s *rekeyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case r.URL.Path == "/v1/sys/rekey/update":
+		s.nonce = ""
+		_, _ = w.Write([]byte(`{"complete":true,"keys":["new-key"],"keys_base64":["new-key"]}`))
+	case r.URL.Path != "/v1/sys/rekey/init":
+		_, _ = w.Write([]byte(`{"initialized":true}`))
+	case r.Method == http.MethodDelete:
+		if s.nonce != "" && cancelNonce(r) != s.nonce {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"errors":["failed to cancel rekey: invalid request"]}`))
+			return
+		}
+		s.canceled = append(s.canceled, s.nonce)
+		s.nonce = ""
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPut:
+		s.starts++
+		s.nonce = fmt.Sprintf("nonce-%d", s.starts)
+		if s.onStart != nil {
+			s.onStart()
+		}
+		_, _ = w.Write([]byte(`{}`))
+	default:
+		_, _ = fmt.Fprintf(w, `{"started":%t,"nonce":%q,"t":1,"n":1,"progress":0,"required":1}`, s.nonce != "", s.nonce)
+	}
+}
+
+// cancelNonce returns the nonce that a request to cancel a rekey carries in its
+// body, or nothing if it has none.
+func cancelNonce(r *http.Request) string {
+	var body struct {
+		Nonce string `json:"nonce"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	return body.Nonce
+}
+
+// open replaces the rekey in progress with the one that nonce names, and
+// returns the nonce of the one before.
+func (s *rekeyServer) open(nonce string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := s.nonce
+	s.nonce = nonce
+	return before
+}
+
+func (s *rekeyServer) state() (nonce string, canceled []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nonce, slices.Clone(s.canceled)
+}
+
+func newRekeyServer(t *testing.T) (*Vault, *rekeyServer) {
 	t.Helper()
-	cancels, hang = &atomic.Int32{}, &atomic.Bool{}
+	s := &rekeyServer{}
 	over := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/v1/sys/rekey/update":
-			_, _ = w.Write([]byte(`{"complete":true,"keys":["new-key"],"keys_base64":["new-key"]}`))
-		case r.Method == http.MethodDelete:
-			cancels.Add(1)
-			if hang.Load() {
-				<-over
-			}
-			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodGet:
-			_, _ = w.Write([]byte(`{"started":true,"nonce":"n","t":1,"n":1,"progress":0,"required":1}`))
-		default:
-			_, _ = w.Write([]byte(`{}`))
+		s.mu.Lock()
+		hang := s.hang
+		s.mu.Unlock()
+		if hang {
+			<-over
 		}
+		s.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(over) })
@@ -43,7 +106,7 @@ func newRekeyServer(t *testing.T) (v *Vault, cancels *atomic.Int32, hang *atomic
 	if err != nil {
 		t.Fatalf("NewVault: %v", err)
 	}
-	return v, cancels, hang
+	return v, s
 }
 
 // ReKeyWithInterrupt offers the cancel for exactly as long as there is a
@@ -57,7 +120,7 @@ func TestReKeyWithInterruptOffersTheCancelUntilItIsOver(t *testing.T) {
 		"aborted":  {input: "", fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			v, _, _ := newRekeyServer(t)
+			v, _ := newRekeyServer(t)
 			prompt.SetReader(strings.NewReader(tc.input))
 			t.Cleanup(func() { prompt.SetReader(nil) })
 
@@ -85,7 +148,7 @@ func (r interruptingReader) Read([]byte) (int, error) {
 }
 
 func TestReKeyInterruptCancelsOnTheServerOnce(t *testing.T) {
-	v, cancels, _ := newRekeyServer(t)
+	v, srv := newRekeyServer(t)
 	var cancel func()
 	prompt.SetReader(interruptingReader{func() { cancel() }})
 	t.Cleanup(func() { prompt.SetReader(nil) })
@@ -98,9 +161,8 @@ func TestReKeyInterruptCancelsOnTheServerOnce(t *testing.T) {
 	if !errors.Is(err, io.EOF) {
 		t.Fatalf("ReKeyWithInterrupt returned %v, want it to wrap io.EOF", err)
 	}
-	// One cancel clears the way at the start; the other is the interrupt's.
-	if n := cancels.Load(); n != 2 {
-		t.Errorf("the server saw %d cancels, want 2", n)
+	if open, canceled := srv.state(); open != "" || !slices.Equal(canceled, []string{"nonce-1"}) {
+		t.Errorf("the server canceled %q and has %q open, want nonce-1 canceled and none open", canceled, open)
 	}
 }
 
@@ -111,8 +173,12 @@ func TestReKeyCancelGivesUpOnASilentServer(t *testing.T) {
 	rekeyCancelTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { rekeyCancelTimeout = saved })
 
-	v, cancels, hang := newRekeyServer(t)
-	prompt.SetReader(interruptingReader{func() { hang.Store(true) }})
+	v, srv := newRekeyServer(t)
+	prompt.SetReader(interruptingReader{func() {
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		srv.hang = true
+	}})
 	t.Cleanup(func() { prompt.SetReader(nil) })
 
 	done := make(chan error, 1)
@@ -127,8 +193,5 @@ func TestReKeyCancelGivesUpOnASilentServer(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("ReKey is still waiting for a server that does not answer")
-	}
-	if n := cancels.Load(); n != 2 {
-		t.Errorf("the server saw %d cancels, want 2", n)
 	}
 }

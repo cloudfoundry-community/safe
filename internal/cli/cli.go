@@ -1814,7 +1814,7 @@ func Main(version, buildTime, gitCommit string) {
 	// rather than a value nobody asked for.
 	opt.Fmt.Cost = vault.DefaultBcryptCost
 
-	go Signals()
+	Signals()
 
 	r := newRegisteredRunner(&opt)
 

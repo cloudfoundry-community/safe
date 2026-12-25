@@ -35,6 +35,8 @@ func localTeardown() func(os.Signal) {
 	return localTeardownFn
 }
 
+// Signals takes over the signals that end safe. The handlers are in place when
+// it returns, so a signal that comes in from then on cannot miss them.
 func Signals() {
 	//When stdin is not a terminal there is no state to put back, and prev is
 	// nil. Restore dereferences the state it is handed, so restoring nil
@@ -50,6 +52,12 @@ func Signals() {
 	// Left to its default it would kill safe and leave a `safe local`
 	// engine running, because the engines treat SIGHUP as a config reload.
 	signal.Notify(s, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGHUP)
+	go waitForSignals(s, prev)
+}
+
+// waitForSignals ends the process on the first signal from s, putting the
+// terminal back to prev unless that is nil.
+func waitForSignals(s <-chan os.Signal, prev *term.State) {
 	for sig := range s {
 		// A running `safe local` owns its own teardown -- its child engine,
 		// temp config, and registered target need cleaning up in a way this

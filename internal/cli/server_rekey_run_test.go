@@ -27,6 +27,8 @@ type fakeRekeyVault struct {
 	mu sync.Mutex
 	//required is how many current unseal keys the operation demands.
 	required int
+	//given is how many of them the rekey in progress has.
+	given int
 	//newKeys is what the completed rekey hands back.
 	newKeys []string
 	//nonce names the rekey in progress, and is empty when there is none.
@@ -35,6 +37,8 @@ type fakeRekeyVault struct {
 	startBody map[string]any
 	//failCancel makes the initial rekey-cancel request fail.
 	failCancel bool
+	//refuseKey makes the server turn the unseal key down.
+	refuseKey bool
 	//failKV makes every KV request fail, so --persist cannot save keys.
 	failKV bool
 	kv     *cliFakeVault
@@ -94,8 +98,26 @@ func (f *fakeRekeyVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	case r.URL.Path == "/v1/sys/rekey/update" && r.Method == http.MethodPut:
 		f.mu.Lock()
+		if f.refuseKey {
+			f.mu.Unlock()
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"errors":["invalid key: message authentication failed"]}`))
+			return
+		}
 		keys := append([]string(nil), f.newKeys...)
-		f.nonce = ""
+		f.given++
+		if given := f.given; given < f.required {
+			nonce, required := f.nonce, f.required
+			f.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"started":  true,
+				"nonce":    nonce,
+				"progress": given,
+				"required": required,
+			})
+			return
+		}
+		f.nonce, f.given = "", 0
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"complete":    true,

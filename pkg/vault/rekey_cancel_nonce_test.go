@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudfoundry-community/safe/pkg/prompt"
 )
@@ -91,15 +92,13 @@ func TestReKeyInterruptedDuringTheStartCancelsIt(t *testing.T) {
 	prompt.SetReader(strings.NewReader(""))
 	t.Cleanup(func() { prompt.SetReader(nil) })
 
-	var cancel func()
+	var interrupt func() time.Duration
 	offered := make(chan struct{})
 	failed := make(chan error, 1)
 	go func() {
-		_, err := v.ReKeyWithInterrupt(1, 1, nil, func(fn func()) {
-			if fn != nil {
-				cancel = fn
-				close(offered)
-			}
+		_, err := v.ReKeyWithInterrupt(1, 1, nil, func(fn func() time.Duration) {
+			interrupt = fn
+			close(offered)
 		})
 		failed <- err
 	}()
@@ -107,7 +106,7 @@ func TestReKeyInterruptedDuringTheStartCancelsIt(t *testing.T) {
 	<-starting
 	canceled := make(chan struct{})
 	go func() {
-		cancel()
+		interrupt()
 		close(canceled)
 	}()
 	close(answer)

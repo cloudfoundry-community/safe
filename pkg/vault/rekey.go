@@ -22,6 +22,10 @@ import (
 // retries would hold it for minutes if the server had gone away.
 var rekeyCancelTimeout = 5 * time.Second
 
+// RekeyUncertain warns the operator when every unseal key was sent and the
+// server's answer, which holds the new keys, did not arrive.
+const RekeyUncertain = "The rekey may have completed, and then the old unseal keys no longer work. Do not seal or restart the Vault until you know which keys open it."
+
 // rekeyCancel is what came of asking the server to cancel a rekey.
 type rekeyCancel int
 
@@ -85,6 +89,45 @@ type rekeyAttempt struct {
 	nonce   string
 
 	cancelOnce sync.Once
+
+	// Between them these two settle whether a signal or the last unseal key
+	// came first. At most one of them is ever set.
+	mu          sync.Mutex
+	interrupted bool
+	submitted   time.Duration // how long the submission may take, once it began
+}
+
+// submit claims the attempt for the submission of so many keys. It returns
+// false if a signal was first, and then no key may be sent.
+func (a *rekeyAttempt) submit(keys int) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.interrupted {
+		return false
+	}
+	// Every key is a request of its own, and one that fails can take another
+	// to find out why. After that comes the cancel.
+	a.submitted = time.Duration(keys+1)*RequestTimeout + rekeyCancelTimeout
+	return true
+}
+
+func (a *rekeyAttempt) submission() time.Duration {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.submitted
+}
+
+// interrupt cancels the rekey, unless its keys are already on their way to the
+// server. In that case it returns how long to wait for the outcome.
+func (a *rekeyAttempt) interrupt() time.Duration {
+	a.mu.Lock()
+	wait := a.submitted
+	a.interrupted = wait == 0
+	a.mu.Unlock()
+	if wait == 0 {
+		a.cancel()
+	}
+	return wait
 }
 
 // cancel cancels the rekey on the server and tells the operator what came of
@@ -118,15 +161,21 @@ func (a *rekeyAttempt) cancel() {
 		case <-time.After(rekeyCancelTimeout):
 			r.err = fmt.Errorf("the Vault did not answer within %s", rekeyCancelTimeout)
 		}
+		sent := a.submission() > 0
 		switch {
 		case r.err != nil:
 			_, _ = ansi.Fprintf(os.Stderr, "Failed to cancel rekey process: %s\n", r.err.Error())
 		case r.came == rekeyNotOurs:
 			_, _ = ansi.Fprintf(os.Stderr, "@Y{This rekey is no longer open on the Vault. The one that is open was started by somebody else, so it was left alone.}\n")
+		case r.came == rekeyNotOpen && sent:
+			_, _ = ansi.Fprintf(os.Stderr, "@Y{This rekey is no longer open on the Vault.}\n")
 		case r.came == rekeyNotOpen:
 			_, _ = ansi.Fprintf(os.Stderr, "@Y{This rekey is no longer open on the Vault, so there was nothing to cancel.}\n")
 		default:
 			_, _ = ansi.Fprintf(os.Stderr, "@y{Vault rekey canceled successfully}\n")
+		}
+		if sent && (r.err != nil || r.came != rekeyCanceled) {
+			_, _ = ansi.Fprintf(os.Stderr, "@R{%s}\n", RekeyUncertain)
 		}
 	})
 }
@@ -135,15 +184,21 @@ func (a *rekeyAttempt) cancel() {
 // current keys, and returns the new keys. It cancels the rekey on the server
 // if it fails, but not if a signal ends the process; see ReKeyWithInterrupt.
 func (v *Vault) ReKey(unsealKeyCount, numToUnseal int, pgpKeys []string) ([]string, error) {
-	return v.ReKeyWithInterrupt(unsealKeyCount, numToUnseal, pgpKeys, func(func()) {})
+	return v.ReKeyWithInterrupt(unsealKeyCount, numToUnseal, pgpKeys, func(func() time.Duration) {})
 }
 
-// ReKeyWithInterrupt is ReKey for a caller that handles signals. It passes
-// onInterrupt a function that cancels the rekey on the server, for the caller
-// to run before a signal ends the process, and passes it nil once there is
-// nothing left to cancel. The prompts block on stdin, so a signal cannot be
-// answered from here.
-func (v *Vault) ReKeyWithInterrupt(unsealKeyCount, numToUnseal int, pgpKeys []string, onInterrupt func(cancel func())) ([]string, error) {
+// ReKeyWithInterrupt is ReKey for a caller that handles signals. The prompts
+// block on stdin, so a signal cannot be answered from here. Instead, before the
+// rekey starts, onInterrupt is passed a function for the caller to run when a
+// signal comes in.
+//
+// That function returns zero once it has canceled the rekey on the server, and
+// the process may end. After the last unseal key has been entered it cancels
+// nothing, because the server retires the old keys as soon as it has them all,
+// and its one answer holds the new keys. The caller then has to keep the
+// process going until it has shown the keys returned from here, or has the
+// error, and the function returns the longest that this can take.
+func (v *Vault) ReKeyWithInterrupt(unsealKeyCount, numToUnseal int, pgpKeys []string, onInterrupt func(interrupt func() time.Duration)) ([]string, error) {
 	// Whoever left a rekey open, a new one cannot start before it is gone.
 	_, err := v.cancelOpenRekey("")
 	if err != nil {
@@ -161,8 +216,7 @@ func (v *Vault) ReKeyWithInterrupt(unsealKeyCount, numToUnseal int, pgpKeys []st
 	attempt := &rekeyAttempt{vault: v, termState: termState, started: make(chan struct{})}
 	// Offered before the rekey starts, so that no signal can arrive between
 	// the server starting it and the caller being able to cancel it.
-	onInterrupt(attempt.cancel)
-	defer onInterrupt(nil)
+	onInterrupt(attempt.interrupt)
 
 	backup := len(pgpKeys) > 0
 	rekey, err := v.client.Client.NewRekey(vaultkv.RekeyConfig{
@@ -203,6 +257,9 @@ func (v *Vault) ReKeyWithInterrupt(unsealKeyCount, numToUnseal int, pgpKeys []st
 		givenKeys[i] = key
 	}
 
+	if !attempt.submit(len(givenKeys)) {
+		return nil, errors.New("rekey interrupted before the unseal keys were sent to the Vault")
+	}
 	rekeyDone, err := rekey.Submit(givenKeys...)
 	if err != nil {
 		return nil, fmt.Errorf("key submission failed: %w", err)

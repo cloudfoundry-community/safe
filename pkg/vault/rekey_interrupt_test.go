@@ -23,6 +23,7 @@ type rekeyServer struct {
 	nonce    string   // of the rekey in progress, or empty
 	starts   int      // how many rekeys were started
 	canceled []string // the nonce of each rekey canceled
+	updates  int      // how many unseal keys were submitted
 
 	// hang leaves every request unanswered until the test is over.
 	hang bool
@@ -35,6 +36,7 @@ func (s *rekeyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	switch {
 	case r.URL.Path == "/v1/sys/rekey/update":
+		s.updates++
 		s.nonce = ""
 		_, _ = w.Write([]byte(`{"complete":true,"keys":["new-key"],"keys_base64":["new-key"]}`))
 	case r.URL.Path != "/v1/sys/rekey/init":
@@ -109,32 +111,66 @@ func newRekeyServer(t *testing.T) (*Vault, *rekeyServer) {
 	return v, s
 }
 
-// ReKeyWithInterrupt offers the cancel for exactly as long as there is a
-// rekey to cancel.
-func TestReKeyWithInterruptOffersTheCancelUntilItIsOver(t *testing.T) {
+// Until the last unseal key has been entered, an interrupt cancels the rekey.
+// From then on there may be new keys to show, however the submission ends.
+func TestReKeyInterruptWaitsOnceTheKeysAreEntered(t *testing.T) {
 	for name, tc := range map[string]struct {
 		input string
-		fails bool
+		waits bool
 	}{
-		"finished": {input: "old-key\n"},
-		"aborted":  {input: "", fails: true},
+		"finished": {input: "old-key\n", waits: true},
+		"aborted":  {input: ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			v, _ := newRekeyServer(t)
 			prompt.SetReader(strings.NewReader(tc.input))
 			t.Cleanup(func() { prompt.SetReader(nil) })
 
-			var offered []bool
-			_, err := v.ReKeyWithInterrupt(1, 1, nil, func(cancel func()) {
-				offered = append(offered, cancel != nil)
+			var interrupts []func() time.Duration
+			_, err := v.ReKeyWithInterrupt(1, 1, nil, func(interrupt func() time.Duration) {
+				interrupts = append(interrupts, interrupt)
 			})
-			if (err != nil) != tc.fails {
-				t.Fatalf("ReKeyWithInterrupt returned %v, want an error: %v", err, tc.fails)
+			if (err == nil) != tc.waits {
+				t.Fatalf("ReKeyWithInterrupt returned %v", err)
 			}
-			if len(offered) < 2 || !offered[0] || offered[len(offered)-1] {
-				t.Errorf("the cancel was offered as %v, want it offered first and withdrawn last", offered)
+			if len(interrupts) != 1 {
+				t.Fatalf("the interrupt was offered %d times, want once", len(interrupts))
+			}
+			if wait := interrupts[0](); (wait > RequestTimeout) != tc.waits || (wait == 0) == tc.waits {
+				t.Errorf("the interrupt asks to wait %s, want a wait longer than one request: %v", wait, tc.waits)
 			}
 		})
+	}
+}
+
+// keyAfterInterruptReader runs the interrupt and then enters the key anyway.
+type keyAfterInterruptReader struct{ interrupt func() }
+
+func (r keyAfterInterruptReader) Read(p []byte) (int, error) {
+	r.interrupt()
+	return copy(p, "old-key\n"), nil
+}
+
+// An interrupt that has canceled the rekey lets the process end, so no key may
+// reach the server after it: the new keys would have nobody left to show them.
+func TestReKeySendsNoKeysAfterAnInterrupt(t *testing.T) {
+	v, srv := newRekeyServer(t)
+	var interrupt func() time.Duration
+	prompt.SetReader(keyAfterInterruptReader{func() {
+		if wait := interrupt(); wait != 0 {
+			t.Errorf("the interrupt asks to wait %s at the prompt", wait)
+		}
+	}})
+	t.Cleanup(func() { prompt.SetReader(nil) })
+
+	keys, err := v.ReKeyWithInterrupt(1, 1, nil, func(fn func() time.Duration) { interrupt = fn })
+	if err == nil {
+		t.Errorf("ReKeyWithInterrupt returned %q after an interrupt, want an error", keys)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if srv.updates != 0 {
+		t.Errorf("the server was sent %d keys, want none", srv.updates)
 	}
 }
 
@@ -149,15 +185,11 @@ func (r interruptingReader) Read([]byte) (int, error) {
 
 func TestReKeyInterruptCancelsOnTheServerOnce(t *testing.T) {
 	v, srv := newRekeyServer(t)
-	var cancel func()
-	prompt.SetReader(interruptingReader{func() { cancel() }})
+	var interrupt func() time.Duration
+	prompt.SetReader(interruptingReader{func() { interrupt() }})
 	t.Cleanup(func() { prompt.SetReader(nil) })
 
-	_, err := v.ReKeyWithInterrupt(1, 1, nil, func(fn func()) {
-		if fn != nil {
-			cancel = fn
-		}
-	})
+	_, err := v.ReKeyWithInterrupt(1, 1, nil, func(fn func() time.Duration) { interrupt = fn })
 	if !errors.Is(err, io.EOF) {
 		t.Fatalf("ReKeyWithInterrupt returned %v, want it to wrap io.EOF", err)
 	}

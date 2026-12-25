@@ -1268,12 +1268,11 @@ func (c *CLI) cmdRekey(command string, args ...string) error {
 	}
 
 	v := connect(true)
-	keys, err := v.ReKeyWithInterrupt(unsealKeys, opt.Rekey.Threshold, gpgKeys, func(cancel func()) {
-		if cancel == nil {
-			setSignalTeardown(nil)
-			return
-		}
-		setSignalTeardown(func(os.Signal) { cancel() })
+	// Held until the new keys are on the screen, not only until they are here.
+	var hold *signalHold
+	defer func() { hold.release() }()
+	keys, err := v.ReKeyWithInterrupt(unsealKeys, opt.Rekey.Threshold, gpgKeys, func(interrupt func() time.Duration) {
+		hold = holdSignals(vault.RekeyUncertain, interrupt)
 	})
 	if err != nil {
 		return err
@@ -1288,6 +1287,12 @@ func (c *CLI) cmdRekey(command string, args ...string) error {
 		} else {
 			_, _ = fmt.Printf("Unseal key %d: @y{%s}\n", i+1, key)
 		}
+	}
+	if sig := hold.release(); sig != nil {
+		if opt.Rekey.Persist {
+			return fmt.Errorf("interrupted by a signal (%s) after the rekey completed: the new unseal keys were shown, but not saved to secret/vault/seal/keys", sig)
+		}
+		return fmt.Errorf("interrupted by a signal (%s) after the rekey completed: the new unseal keys were shown", sig)
 	}
 
 	if opt.Rekey.Persist {

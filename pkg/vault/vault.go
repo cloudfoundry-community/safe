@@ -62,6 +62,10 @@ type Vault struct {
 	sealSleep func(ctx context.Context, d time.Duration) error
 }
 
+// RequestTimeout is the longest that one request to the Vault can take, retries
+// included.
+const RequestTimeout = 30 * time.Second
+
 type VaultConfig struct {
 	URL        string
 	Token      string
@@ -141,7 +145,7 @@ func NewVault(conf VaultConfig) (*Vault, error) {
 			AuthToken: conf.Token,
 			Namespace: conf.Namespace,
 			Client: &http.Client{
-				Timeout: 30 * time.Second,
+				Timeout: RequestTimeout,
 				Transport: newRetryTransport(&http.Transport{
 					Proxy: proxyRouter.Proxy,
 					DialContext: (&net.Dialer{

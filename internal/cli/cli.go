@@ -1891,7 +1891,7 @@ func Main(version, buildTime, gitCommit string) {
 	// same as no args at all, so it has to be reported before that is taken
 	// for a request for help.
 	if err = p.Error(); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "@R{!! %s}\n", err)
+		_, _ = fmt.Fprintf(os.Stderr, "@R{!! %s}\n", optionError(os.Args[1:], err))
 		os.Exit(1)
 	}
 

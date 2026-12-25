@@ -13,6 +13,7 @@ import (
 	"time"
 
 	fmt "github.com/jhunt/go-ansi"
+	gocli "github.com/jhunt/go-cli"
 
 	"github.com/cloudfoundry-community/safe/internal/parallel"
 	"github.com/cloudfoundry-community/safe/pkg/rc"
@@ -79,10 +80,40 @@ func (c *CLI) cmdX509(command string, args ...string) error {
 	//A subcommand that safe has is dispatched to its own handler, so whatever
 	// arrives here is a word it has no subcommand for.
 	if len(args) > 0 {
-		return fmt.Errorf("unrecognized x509 command '%s'; 'safe x509' lists the ones there are", args[0])
+		return unknownX509Command(args[0])
 	}
 
 	return r.Help(os.Stdout, "x509")
+}
+
+func unknownX509Command(word string) error {
+	return fmt.Errorf("unrecognized x509 command '%s'; 'safe x509' lists the ones there are", word)
+}
+
+// optionError returns what to report for a command line whose options failed to
+// parse with err. That is err itself, unless the option follows an x509
+// subcommand safe does not have. `safe x509' takes no options of its own, so
+// the parser stops at one before anything looks at the word in front of it, and
+// that word is the mistake.
+func optionError(line []string, err error) error {
+	//The parser does not keep what it had read when it stopped. The longest
+	// part of the line that does parse ends right before the option.
+	for n := len(line) - 1; n > 0; n-- {
+		p, perr := gocli.NewParser(&Options{}, line[:n])
+		if perr != nil {
+			continue
+		}
+		for p.Next() {
+		}
+		if p.Error() != nil {
+			continue
+		}
+		if p.Command == "x509" && len(p.Args) > 0 {
+			return unknownX509Command(p.Args[0])
+		}
+		return err
+	}
+	return err
 }
 
 func (c *CLI) cmdX509Validate(command string, args ...string) error {

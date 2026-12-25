@@ -8,6 +8,7 @@ package vault
 import (
 	"errors"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -116,5 +117,26 @@ func TestReKeyInterruptedDuringTheStartCancelsIt(t *testing.T) {
 	}
 	if open, canceled := srv.state(); open != "" || !slices.Equal(canceled, []string{"nonce-1"}) {
 		t.Errorf("the server canceled %q and has %q open, want nonce-1 canceled and none open", canceled, open)
+	}
+}
+
+// When the start fails, a rekey may be open on the server all the same, and
+// safe never learned which.
+func TestReKeyInterruptedDuringAFailedStartClaimsNothing(t *testing.T) {
+	v, srv := newRekeyServer(t)
+	srv.onStart = func() { panic(http.ErrAbortHandler) }
+
+	var interrupt func() time.Duration
+	stderr := captureStderr(t, func() {
+		if _, err := v.ReKeyWithInterrupt(1, 1, nil, func(fn func() time.Duration) { interrupt = fn }); err == nil {
+			t.Error("ReKeyWithInterrupt succeeded without a rekey")
+		}
+		interrupt()
+	})
+	if open, canceled := srv.state(); open == "" || len(canceled) != 0 {
+		t.Fatalf("the server canceled %q and has %q open, want a rekey open", canceled, open)
+	}
+	if !strings.Contains(stderr, "Failed to cancel") || strings.Contains(stderr, "nothing to cancel") {
+		t.Errorf("safe does not own up to a rekey it could not cancel:\n%s", stderr)
 	}
 }

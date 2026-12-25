@@ -148,7 +148,7 @@ func (a *rekeyAttempt) cancel() {
 			// rekey, and what to cancel is not known before it has.
 			<-a.started
 			if a.nonce == "" {
-				done <- result{came: rekeyNotOpen}
+				done <- result{err: errors.New("the Vault did not say which rekey it started, if any")}
 				return
 			}
 			came, err := a.vault.cancelOpenRekey(a.nonce)

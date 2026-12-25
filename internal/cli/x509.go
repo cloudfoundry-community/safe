@@ -6,9 +6,11 @@ import (
 	"crypto"
 	"crypto/x509"
 	"encoding/asn1"
+	"errors"
 	"io"
 	"math/big"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -682,6 +684,7 @@ func resign(v *vault.Vault, path string, stored, cert *vault.X509, caPath string
 	caSecret, _, _ := vault.ParsePath(caPath)
 	certSecret, _, _ := vault.ParsePath(path)
 	selfSigning := caSecret == certSecret
+	var signer *x509.Certificate
 	if !selfSigning {
 		_, err := v.Update(caPath, func(s *vault.Secret, exists bool) (*vault.Secret, bool, error) {
 			if !exists {
@@ -702,6 +705,7 @@ func resign(v *vault.Vault, path string, stored, cert *vault.X509, caPath string
 			if err := saveOver(s, ca); err != nil {
 				return nil, false, err
 			}
+			signer = ca.Certificate
 			return s, true, nil
 		})
 		if err != nil {
@@ -723,7 +727,12 @@ func resign(v *vault.Vault, path string, stored, cert *vault.X509, caPath string
 		cert.Serial, cert.CRL = current.Serial, current.CRL
 		if selfSigning {
 			cert.Certificate.SignatureAlgorithm = algorithm
-			cert.Intermediaries = chainUnder(stored, stored)
+			//Signing itself, it has no issuer left to name, and the chain of one
+			// it had before goes.
+			cert.Intermediaries = nil
+			if stored.IssuedBy(stored) {
+				cert.Intermediaries = withoutOldCopies(stored.Intermediaries, stored.Certificate, cert.PrivateKey.Public())
+			}
 			if err := cert.Sign(cert, ttl); err != nil {
 				return nil, false, err
 			}
@@ -733,25 +742,132 @@ func resign(v *vault.Vault, path string, stored, cert *vault.X509, caPath string
 		}
 		return s, true, nil
 	})
+	if err == nil {
+		warnIfChainBroken(signer, cert.Intermediaries, path)
+	}
 	return err
 }
 
-// chainUnder returns the certificates to keep behind cert once ca has signed
-// it. One stored without any stays that way, and one that ca issued before
-// keeps what it has. One that moves to ca leaves the chain of its old issuer
-// and gets ca's own, without the root, which clients have to have already.
-// Signing itself, it has no issuer left to name.
+// chainUnder returns the certificates to keep behind cert once ca, which is
+// not cert itself, has signed it. One stored without any stays that way, and
+// one that ca issued before keeps what it has, brought up to date. One that
+// moves to ca leaves the chain of its old issuer and gets ca's own, without
+// the root, which clients have to have already.
 func chainUnder(ca, cert *vault.X509) []*x509.Certificate {
-	if len(cert.Intermediaries) == 0 || cert.IssuedBy(ca) {
-		return cert.Intermediaries
-	}
-	if ca == cert {
+	if len(cert.Intermediaries) == 0 {
 		return nil
+	}
+	if cert.IssuedBy(ca) {
+		return refreshedChain(ca, cert.Intermediaries)
 	}
 	if selfSigned(ca) {
 		return ca.Intermediaries
 	}
 	return append([]*x509.Certificate{ca.Certificate}, ca.Intermediaries...)
+}
+
+// refreshedChain returns chain with ca as it is now in the place of any older
+// copy of it. A CA that has come under another issuer brings the certificates
+// above it along, if it is stored with them, and one that has not has those
+// brought up to date from there. Everything else in chain stays.
+func refreshedChain(ca *vault.X509, chain []*x509.Certificate) []*x509.Certificate {
+	at := slices.IndexFunc(chain, func(c *x509.Certificate) bool {
+		return isOldCopy(c, ca.Certificate, ca.Certificate.PublicKey)
+	})
+	moved := !slices.ContainsFunc(chain, func(c *x509.Certificate) bool { return sameSubjectAndIssuer(c, ca.Certificate) })
+	chain = withoutOldCopies(chain, ca.Certificate, ca.Certificate.PublicKey)
+	if at < 0 {
+		//Clients have the root already, and it was left out before.
+		if selfSigned(ca) {
+			return chain
+		}
+		at = 0
+	}
+	chain = slices.Insert(chain, at, ca.Certificate)
+
+	below := ca.Certificate
+	for _, link := range ca.Intermediaries {
+		//What ca is stored with may be out of date as well, so it only counts
+		// for as long as it accounts for the signatures.
+		if cannotHaveSigned(link, below) {
+			break
+		}
+		i := slices.IndexFunc(chain, func(c *x509.Certificate) bool { return sameSubjectAndIssuer(c, link) })
+		switch {
+		case i < 0 && moved && !bytes.Equal(link.RawSubject, link.RawIssuer):
+			at++
+			chain = slices.Insert(chain, at, link)
+		case i >= 0 && (cannotHaveSigned(chain[i], below) || chain[i].NotAfter.Before(link.NotAfter)):
+			chain[i] = link
+		}
+		below = link
+		if i >= 0 {
+			below = chain[i]
+		}
+	}
+	return chain
+}
+
+// withoutOldCopies returns a copy of chain that leaves out what isOldCopy
+// says are old copies of current.
+func withoutOldCopies(chain []*x509.Certificate, current *x509.Certificate, key crypto.PublicKey) []*x509.Certificate {
+	return slices.DeleteFunc(slices.Clone(chain), func(c *x509.Certificate) bool {
+		return isOldCopy(c, current, key)
+	})
+}
+
+// isOldCopy reports whether c is a copy of current, whose key is now key, that
+// current stands in for. One that another CA has signed for the same key is
+// not: it is another way to a root, and still a good one.
+func isOldCopy(c, current *x509.Certificate, key crypto.PublicKey) bool {
+	if !bytes.Equal(c.RawSubject, current.RawSubject) {
+		return false
+	}
+	own, ok := c.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	return sameSubjectAndIssuer(c, current) || !ok || !own.Equal(key)
+}
+
+// sameSubjectAndIssuer reports whether a and b have the same subject and issuer.
+func sameSubjectAndIssuer(a, b *x509.Certificate) bool {
+	return bytes.Equal(a.RawSubject, b.RawSubject) && bytes.Equal(a.RawIssuer, b.RawIssuer)
+}
+
+// cannotHaveSigned reports whether the signature on cert is certainly not by
+// issuer. One made with an algorithm Go does not check could be.
+func cannotHaveSigned(issuer, cert *x509.Certificate) bool {
+	err := cert.CheckSignatureFrom(issuer)
+	var insecure x509.InsecureAlgorithmError
+	return err != nil && !errors.Is(err, x509.ErrUnsupportedAlgorithm) && !errors.As(err, &insecure)
+}
+
+// warnIfChainBroken says so on standard error when chain, the bundle stored
+// with the certificate at path, does not lead on from signer, the CA that
+// signed it: a certificate in it has the name of the next issuer, and none of
+// those that do has its key. That is what is left when a CA further up was
+// reissued and the ones below it are not stored with it.
+func warnIfChainBroken(signer *x509.Certificate, chain []*x509.Certificate, path string) {
+	for range chain {
+		if signer == nil || bytes.Equal(signer.RawSubject, signer.RawIssuer) {
+			return
+		}
+		var next, wrong *x509.Certificate
+		for _, link := range chain {
+			if !bytes.Equal(link.RawSubject, signer.RawIssuer) {
+				continue
+			}
+			if cannotHaveSigned(link, signer) {
+				wrong = link
+			} else if next == nil {
+				next = link
+			}
+		}
+		if next == nil && wrong != nil {
+			_, _ = fmt.Fprintf(os.Stderr,
+				"@Y{!!} the chain stored with @C{%s} will not verify: the copy of @C{%s} in it did not sign @C{%s}; replace it with the current one\n",
+				path, wrong.Subject, signer.Subject)
+		}
+		signer = next
+	}
 }
 
 // sameCertificate reports whether a and b are one certificate with one key.

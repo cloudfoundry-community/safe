@@ -198,3 +198,43 @@ func TestLostAnswerToTheLastRekeyKeyIsNotCalledACancel(t *testing.T) {
 		t.Errorf("safe does not say that the rekey may have completed:\n%s", stderr)
 	}
 }
+
+func TestSignalDuringInitStillShowsTheKeysAndToken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"text": {args: []string{"init", "--single"}, want: "Unseal Key #1: seal-key\nInitial Root Token: root-token\n"},
+		"json": {args: []string{"init", "--single", "--json"}, want: "{\n  \"seal_keys\": [\n    \"seal-key\"\n  ],\n  \"root_token\": \"root-token\"\n}\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newSealFake(t, true)
+			held := &heldAnswer{handler: fake, path: "/v1/sys/init", last: 1}
+			stdout, stderr, code := interruptWhileHeld(t, held, "", tc.args...)
+
+			if !strings.HasPrefix(stdout, tc.want) || (name == "json" && stdout != tc.want) {
+				t.Errorf("stdout is\n%s\nwant\n%s", stdout, tc.want)
+			}
+			if code != 1 {
+				t.Errorf("safe exited %d, want 1", code)
+			}
+			if !strings.Contains(stderr, "still sealed") {
+				t.Errorf("safe does not say that the Vault is still sealed:\n%s", stderr)
+			}
+			if !fake.isSealed() {
+				t.Error("safe went on to unseal the Vault after the signal")
+			}
+		})
+	}
+}
+
+func TestLostAnswerToInitSaysTheVaultMayBeInitialized(t *testing.T) {
+	held := &heldAnswer{handler: newSealFake(t, true), path: "/v1/sys/init", last: 1, drop: true}
+	stdout, stderr, code := interruptWhileHeld(t, held, "", "init", "--single")
+	if stdout != "" || code != 1 {
+		t.Errorf("safe exited %d, want 1 and no output; stdout:\n%s", code, stdout)
+	}
+	if !strings.Contains(stderr, "may have been initialized") {
+		t.Errorf("safe does not say that the Vault may have been initialized:\n%s", stderr)
+	}
+}

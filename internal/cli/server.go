@@ -755,6 +755,16 @@ func (c *CLI) cmdLocal(command string, args ...string) error {
 	return err
 }
 
+// initUncertain warns the operator when the Vault was asked to initialize and
+// its answer, which holds the unseal keys and the root token, did not arrive.
+const initUncertain = "The Vault may have been initialized. If it was, nobody has its unseal keys, and it has to be set up again with empty storage."
+
+// initWait returns how long initializing a Vault can take. A request that fails
+// can take another one to find out why.
+func initWait() time.Duration {
+	return 2*vault.RequestTimeout + 5*time.Second
+}
+
 func (c *CLI) cmdInit(command string, args ...string) error {
 	opt := c.opt
 
@@ -785,8 +795,13 @@ func (c *CLI) cmdInit(command string, args ...string) error {
 	}
 
 	/* initialize the vault */
+	hold := holdSignals(initUncertain, initWait)
+	defer hold.release()
 	keys, token, err := v.Init(opt.Init.NKeys, opt.Init.Threshold)
 	if err != nil {
+		if hold.release() != nil && vaultkv.IsTransport(err) {
+			return fmt.Errorf("%w\n%s", err, initUncertain)
+		}
 		return err
 	}
 
@@ -840,6 +855,10 @@ func (c *CLI) cmdInit(command string, args ...string) error {
 		}
 
 		_, _ = fmt.Printf("\n")
+	}
+
+	if sig := hold.release(); sig != nil {
+		return fmt.Errorf("interrupted by a signal (%s) after the Vault was initialized: its unseal keys and root token were shown, but it is still sealed, and safe did not save the token", sig)
 	}
 
 	if token == "" {

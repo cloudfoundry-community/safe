@@ -1086,7 +1086,7 @@ func (v *Vault) DeleteTree(root string, opts DeleteOpts) error {
 		if err != nil {
 			return fmt.Errorf("%d path(s) under `%s' could not be inspected (permission denied) and may still hold secrets, and deleting the rest failed: %v", n, root, err)
 		}
-		return fmt.Errorf("%d path(s) under `%s' could not be inspected (permission denied) and may still hold secrets; everything else was deleted", n, root)
+		return fmt.Errorf("%d path(s) under `%s' could not be inspected (permission denied) and may still hold secrets; everything else under it was deleted", n, root)
 	}
 	return err
 }

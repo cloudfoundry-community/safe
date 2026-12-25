@@ -615,6 +615,8 @@ on past a path that holds no secret.
 
 Every path given is read against the flags before any of them is
 removed, so a refusal on the last one leaves the rest where they were.
+After that every path is tried.  One that cannot be deleted does not
+stop the ones after it, and `safe` reports each failure and exits 1.
 
 ### move oldpath newpath
 

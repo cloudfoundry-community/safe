@@ -1057,6 +1057,9 @@ neither can be given a path that names one version, nor -r a path that
 names a key. Each pair asks for two different things at once and is
 refused. Every path given is read this way before any of them is
 removed, so a refusal on the last one leaves the rest where they were.
+
+After that every path is tried. One that cannot be deleted does not stop
+the ones after it, and safe reports each failure and exits 1.
 `}, c.cmdDelete)
 
 	r.Dispatch("undelete", &Help{

@@ -732,27 +732,41 @@ func (c *CLI) cmdDelete(command string, args ...string) error {
 
 	v := connect(true)
 
-	for _, path := range args {
-		if opt.Delete.Recurse {
-			if !opt.Delete.Force && !recursively(verb, path) {
-				continue /* skip this command, process the next */
-			}
-			if err := v.DeleteTree(path, vault.DeleteOpts{
-				Destroy: opt.Delete.Destroy,
-				All:     opt.Delete.All,
-			}); err != nil && (!allNotFound(err) || !opt.Delete.Force) {
-				return err
-			}
-		} else {
-			if err := v.Delete(path, vault.DeleteOpts{
-				Destroy: opt.Delete.Destroy,
-				All:     opt.Delete.All,
-			}); err != nil && (!allNotFound(err) || !opt.Delete.Force) {
-				return err
+	//Every tree is asked about before any of them goes, too: a run cut short at
+	// a later question would end without reporting what had failed by then.
+	paths := args
+	if opt.Delete.Recurse && !opt.Delete.Force {
+		paths = make([]string, 0, len(args))
+		for _, path := range args {
+			if recursively(verb, path) {
+				paths = append(paths, path)
 			}
 		}
 	}
-	return nil
+
+	remove := v.Delete
+	if opt.Delete.Recurse {
+		remove = v.DeleteTree
+	}
+
+	//A path that cannot be deleted says nothing about the ones after it, so
+	// they are all tried, and every failure is reported.
+	var failed []error
+	for _, path := range paths {
+		err := remove(path, vault.DeleteOpts{
+			Destroy: opt.Delete.Destroy,
+			All:     opt.Delete.All,
+		})
+		if err == nil || (opt.Delete.Force && allNotFound(err)) {
+			continue
+		}
+		//Vault does not name the path in every refusal.
+		if len(args) > 1 {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+		failed = append(failed, err)
+	}
+	return errors.Join(failed...)
 }
 
 func (c *CLI) cmdUndelete(command string, args ...string) error {

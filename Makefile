@@ -299,7 +299,7 @@ shipit: release-version-check ## Build release artifacts (requires VERSION env v
 	@cp artifacts/safe-darwin-amd64 safe-$(VERSION)/safe-darwin-amd64
 	@cp artifacts/safe-darwin-arm64 safe-$(VERSION)/safe-darwin-arm64
 	@cp artifacts/safe-windows-amd64.exe safe-$(VERSION)/safe-windows-amd64.exe
-	@tar -cf - safe-$(VERSION)/ | gzip -9 > artifacts/safe-$(VERSION).tar.gz
+	@tar -czf artifacts/safe-$(VERSION).tar.gz safe-$(VERSION)/
 	@tar -cjf artifacts/safe-$(VERSION).tar.bz2 safe-$(VERSION)/
 	@rm -rf safe-$(VERSION)
 	@echo "$(GREEN)✓ Release artifacts built successfully$(RESET)"

@@ -234,7 +234,7 @@ check: lint vet staticcheck test test-engine-lib test-release-lib ## Run basic c
 	@echo "$(GREEN)✓ Basic checks passed$(RESET)"
 
 .PHONY: check-all
-check-all: lint vet test-all ## Run all checks (lint, vet, tests with coverage)
+check-all: check test-all ## Run all checks (everything in check, plus coverage)
 	@echo "$(GREEN)✓ All checks passed$(RESET)"
 
 ##@ Cleanup

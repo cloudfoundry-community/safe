@@ -162,6 +162,17 @@ fmt: ## Format all Go source files
 	@go fmt $(shell go list ./... | grep -v vendor)
 	@echo "$(GREEN)✓ Code formatted$(RESET)"
 
+.PHONY: fmt-check
+fmt-check: ## Fail if any Go source file is not formatted
+	@echo "$(GREEN)Checking formatting...$(RESET)"
+	@files="$$(gofmt -l $(GO_FILES))" || exit 1; \
+	if [ -n "$$files" ]; then \
+		echo "$(YELLOW)These files are not formatted; run 'make fmt':$(RESET)"; \
+		echo "$$files"; \
+		exit 1; \
+	fi
+	@echo "$(GREEN)✓ Formatting is clean$(RESET)"
+
 .PHONY: vet
 vet: ## Run go vet on all source files
 	@echo "$(GREEN)Running go vet...$(RESET)"
@@ -169,7 +180,7 @@ vet: ## Run go vet on all source files
 	@echo "$(GREEN)✓ Vet analysis complete$(RESET)"
 
 .PHONY: lint
-lint: fmt vet ## Run fmt and vet
+lint: fmt-check vet ## Check formatting and run go vet
 
 .PHONY: govulncheck
 govulncheck: ## Run vulnerability check on dependencies
@@ -338,5 +349,5 @@ deps-tidy: ## Clean up go.mod and go.sum
 	@echo "$(GREEN)✓ Dependencies tidied$(RESET)"
 
 # Include all phony targets
-.PHONY: build linux linux-arm64 darwin darwin-arm64 windows build-all test test-short test-race test-integration test-engine-lib test-release-lib test-all coverage coverage-html report fmt vet lint \
+.PHONY: build linux linux-arm64 darwin darwin-arm64 windows build-all test test-short test-race test-integration test-engine-lib test-release-lib test-all coverage coverage-html report fmt fmt-check vet lint \
         govulncheck gosec staticcheck trivy security check check-all clean shipit version install install-user deps deps-update deps-tidy help

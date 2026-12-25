@@ -38,6 +38,10 @@ type X509 struct {
 
 	KeyUsage    x509.KeyUsage
 	ExtKeyUsage []x509.ExtKeyUsage
+
+	//Whether the certificate, as it was read, had signed itself. Its subject
+	// may be given another name after that, and no longer show it.
+	wasSelfSigned bool
 }
 
 // KeySpec describes the key algorithm and parameters to generate for a
@@ -443,6 +447,9 @@ func (s Secret) X509(requireKey bool) (*X509, error) {
 		PrivateKey:     key,
 		KeyUsage:       cert.KeyUsage,
 		ExtKeyUsage:    cert.ExtKeyUsage,
+
+		wasSelfSigned: bytes.Equal(cert.RawSubject, cert.RawIssuer) &&
+			(len(cert.AuthorityKeyId) == 0 || bytes.Equal(cert.SubjectKeyId, cert.AuthorityKeyId)),
 	}
 
 	if s.Has("serial") {
@@ -1202,8 +1209,17 @@ func (ca *X509) SignWithSerial(x *X509, ttl time.Duration, serial *big.Int) erro
 	}
 
 	x.Certificate.AuthorityKeyId = ca.getKeyID()
-	x.carryExtensions()
-	raw, err := x509.CreateCertificate(rand.Reader, x.Certificate, ca.Certificate, x.PrivateKey.Public(), ca.PrivateKey)
+	//Signed from a copy, so that signing x again, under a CA that may by then
+	// be another, starts from what x came with.
+	template := *x.Certificate
+	moved := x.movesTo(ca)
+	if moved {
+		template.CRLDistributionPoints = nil
+		template.OCSPServer = nil
+		template.IssuingCertificateURL = nil
+	}
+	template.ExtraExtensions = x.carriedExtensions(moved)
+	raw, err := x509.CreateCertificate(rand.Reader, &template, ca.Certificate, x.PrivateKey.Public(), ca.PrivateKey)
 	if err != nil {
 		return err
 	}
@@ -1235,10 +1251,30 @@ var extensionsNotCarried = []asn1.ObjectIdentifier{
 	{1, 3, 6, 1, 4, 1, 311, 21, 2},     // Microsoft previous CA certificate hash
 }
 
-// carryExtensions has the extensions Go knows nothing about, such as OCSP
-// must-staple, written into the next certificate signed from x. Go parses them
-// into Extensions and, on its own, leaves them out of what it creates. Each
-// goes in once, however many times x is signed.
+// extensionsOfTheIssuer are the extensions that describe the CA a certificate
+// is from, besides the ones Go writes, and are not true of another.
+var extensionsOfTheIssuer = []asn1.ObjectIdentifier{
+	{2, 5, 29, 18}, // issuer alternative name
+	{2, 5, 29, 46}, // freshest CRL
+}
+
+// movesTo reports whether having ca sign x takes it away from the CA it came
+// from. A new certificate came from none.
+func (x *X509) movesTo(ca *X509) bool {
+	if len(x.Certificate.RawIssuer) == 0 {
+		return false
+	}
+	if ca == x {
+		return !x.wasSelfSigned
+	}
+	return !x.IssuedBy(ca)
+}
+
+// carriedExtensions returns the extensions to write into the next certificate
+// signed from x besides the ones Go makes from its fields. They are the ones
+// Go knows nothing about, such as OCSP must-staple, which it parses into
+// Extensions and, on its own, leaves out of what it creates. The ones that
+// describe the issuer stay behind when x has moved to another.
 //
 // Name constraints are among them, although Go does have fields for those. The
 // fields cover only some kinds of names, and a CA must not lose the others,
@@ -1246,22 +1282,44 @@ var extensionsNotCarried = []asn1.ObjectIdentifier{
 // extension that is given to it whole, so the original goes in as it was.
 // Alternative names go the same way when some are of a kind Go has no field
 // for; SetNames is how to replace those.
-func (x *X509) carryExtensions() {
+func (x *X509) carriedExtensions(moved bool) []pkix.Extension {
+	carried := slices.Clone(x.Certificate.ExtraExtensions)
 	for _, ext := range x.Certificate.Extensions {
 		if slices.ContainsFunc(extensionsNotCarried, ext.Id.Equal) {
+			continue
+		}
+		if moved && slices.ContainsFunc(extensionsOfTheIssuer, ext.Id.Equal) {
 			continue
 		}
 		if ext.Id.Equal(subjectAltName) && len(otherNameKinds(ext.Value)) == 0 {
 			continue
 		}
-		if slices.ContainsFunc(x.Certificate.ExtraExtensions, func(e pkix.Extension) bool { return e.Id.Equal(ext.Id) }) {
+		if slices.ContainsFunc(carried, func(e pkix.Extension) bool { return e.Id.Equal(ext.Id) }) {
 			continue
 		}
-		x.Certificate.ExtraExtensions = append(x.Certificate.ExtraExtensions, ext)
+		carried = append(carried, ext)
 	}
+	return carried
 }
 
-var subjectAltName = asn1.ObjectIdentifier{2, 5, 29, 17}
+var (
+	subjectAltName   = asn1.ObjectIdentifier{2, 5, 29, 17}
+	netscapeCertType = asn1.ObjectIdentifier{2, 16, 840, 1, 113730, 1, 1}
+)
+
+// SetKeyUsages makes usages the key usages, extended ones included, x is to
+// have when it is signed again. The Netscape certificate type goes with the
+// old ones: it says the same in another way, and clients that read it would
+// go on holding the certificate to it.
+func (x *X509) SetKeyUsages(usages []string) error {
+	usage, extended, err := HandleJointKeyUsages(usages)
+	if err != nil {
+		return err
+	}
+	x.Certificate.KeyUsage, x.Certificate.ExtKeyUsage = usage, extended
+	x.dropExtension(netscapeCertType)
+	return nil
+}
 
 // SetNames makes names all the alternative names x is to have when it is
 // signed again. Those of a kind that cannot be given here go along with the

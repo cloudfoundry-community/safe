@@ -940,8 +940,7 @@ func (c *CLI) cmdX509Reissue(command string, args ...string) error {
 	// applied at once: a CA they leave unable to act as one is refused
 	// before it gets a new key.
 	if len(opt.X509.Reissue.KeyUsage) > 0 {
-		cert.Certificate.KeyUsage, cert.Certificate.ExtKeyUsage, err = vault.HandleJointKeyUsages(opt.X509.Reissue.KeyUsage)
-		if err != nil {
+		if err := cert.SetKeyUsages(opt.X509.Reissue.KeyUsage); err != nil {
 			return err
 		}
 	}
@@ -1094,13 +1093,9 @@ func (c *CLI) cmdX509Renew(command string, args ...string) error {
 	}
 
 	if len(opt.X509.Renew.KeyUsage) > 0 {
-		keyUsage, extKeyUsage, err := vault.HandleJointKeyUsages(opt.X509.Renew.KeyUsage)
-		if err != nil {
+		if err := cert.SetKeyUsages(opt.X509.Renew.KeyUsage); err != nil {
 			return err
 		}
-
-		cert.Certificate.KeyUsage = keyUsage
-		cert.Certificate.ExtKeyUsage = extKeyUsage
 	}
 	//A CA that cannot be saved is refused before the authority above it
 	// spends a serial number on it.
